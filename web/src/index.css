@@ -1,0 +1,206 @@
+@import "tailwindcss";
+
+@layer base {
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+  html, body, #root {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    background: #000000;
+    color: #eceef2;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible {
+    outline: 2px solid rgba(96, 165, 250, 0.75);
+    outline-offset: 2px;
+  }
+}
+
+/* Message first-entrance animation (150ms, opacity + transform only) */
+@keyframes msgEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.msg-enter {
+  animation: msgEnter 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Low-key alternating waiting dots */
+@keyframes waitPulse {
+  0%, 75%, 100% { opacity: 0.25; }
+  35% { opacity: 0.95; }
+}
+
+.wait-dot {
+  animation: waitPulse 1.3s ease-in-out infinite;
+}
+.wait-dot:nth-child(2) { animation-delay: 0.2s; }
+.wait-dot:nth-child(3) { animation-delay: 0.4s; }
+
+/* Top indeterminate progress shimmer */
+@keyframes slideBar {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(330%); }
+}
+
+.progress-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, #60a5fa, #a78bfa, transparent);
+  animation: slideBar 1.15s infinite ease-in-out;
+}
+
+/* Drawer open/close transition (200ms) */
+.drawer-panel {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+.safe-top {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+}
+
+.safe-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+.safe-sheet-bottom {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+}
+
+.brand-gradient {
+  background: linear-gradient(135deg, #60a5fa, #a78bfa 55%, #34d399);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .msg-enter {
+    animation: none !important;
+  }
+  .wait-dot {
+    animation: none !important;
+    opacity: 0.7;
+  }
+  .progress-shimmer::after {
+    animation: none !important;
+    transform: none !important;
+    width: 100% !important;
+    opacity: 0.45;
+  }
+  .drawer-panel {
+    transition: opacity 80ms linear !important;
+  }
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Flash highlight when jumping to a message from search / timeline */
+@keyframes msgFlash {
+  0%, 100% { background-color: transparent; }
+  18%, 55% { background-color: rgba(96, 165, 250, 0.14); }
+}
+
+.msg-flash {
+  animation: msgFlash 1.8s ease;
+  border-radius: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-flash {
+    animation: none !important;
+    background-color: rgba(96, 165, 250, 0.12);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Light theme. The UI is authored on dark tokens; these overrides remap the
+   same utilities for light mode. Unlayered rules win over Tailwind's layer.
+--------------------------------------------------------------------------- */
+html[data-theme='light'],
+html[data-theme='light'] body,
+html[data-theme='light'] #root {
+  background: #f3f3f5;
+  color: #18181b;
+}
+html[data-theme='light'] .bg-black { background-color: #f3f3f5; }
+html[data-theme='light'] .bg-\[\#08090c\],
+html[data-theme='light'] .bg-\[\#090a0d\],
+html[data-theme='light'] .bg-\[\#0b0c10\],
+html[data-theme='light'] .bg-\[\#0b0d12\],
+html[data-theme='light'] .bg-\[\#0d0f14\],
+html[data-theme='light'] .bg-\[\#0e1015\],
+html[data-theme='light'] .bg-\[\#10131a\],
+html[data-theme='light'] .bg-\[\#121318\],
+html[data-theme='light'] .bg-\[\#12141a\],
+html[data-theme='light'] .bg-\[\#141519\] { background-color: #f7f7f8; }
+html[data-theme='light'] .bg-\[\#0e0f12\],
+html[data-theme='light'] .bg-\[\#101217\],
+html[data-theme='light'] .bg-\[\#101218\],
+html[data-theme='light'] .bg-\[\#12141b\],
+html[data-theme='light'] .bg-\[\#131926\],
+html[data-theme='light'] .bg-\[\#14161c\],
+html[data-theme='light'] .bg-\[\#15171c\],
+html[data-theme='light'] .bg-\[\#16181d\],
+html[data-theme='light'] .bg-\[\#161b24\],
+html[data-theme='light'] .bg-\[\#1a1c21\],
+html[data-theme='light'] .bg-\[\#1a1d26\],
+html[data-theme='light'] .bg-\[\#1b1d24\] { background-color: #ffffff; }
+html[data-theme='light'] .bg-\[\#1c1f28\],
+html[data-theme='light'] .bg-\[\#20232d\],
+html[data-theme='light'] .bg-\[\#22252e\],
+html[data-theme='light'] .bg-\[\#26282f\] { background-color: #e6e6ea; }
+html[data-theme='light'] .bg-\[\#eceef2\],
+html[data-theme='light'] .bg-\[\#f2f2f2\] { background-color: #18181b; }
+html[data-theme='light'] .text-black { color: #ffffff; }
+html[data-theme='light'] .border-\[\#eceef2\] { border-color: #18181b; }
+html[data-theme='light'] .text-white,
+html[data-theme='light'] .text-\[\#eceef2\],
+html[data-theme='light'] .text-\[\#dbe2f0\],
+html[data-theme='light'] .text-zinc-100 { color: #111114; }
+html[data-theme='light'] .text-zinc-200 { color: #27272a; }
+html[data-theme='light'] .text-zinc-300 { color: #3f3f46; }
+html[data-theme='light'] .text-zinc-400 { color: #52525b; }
+html[data-theme='light'] .text-zinc-500 { color: #71717a; }
+html[data-theme='light'] .text-zinc-600 { color: #a1a1aa; }
+html[data-theme='light'] .bg-white\/5 { background-color: rgba(0, 0, 0, 0.035); }
+html[data-theme='light'] .bg-white\/10 { background-color: rgba(0, 0, 0, 0.06); }
+html[data-theme='light'] .bg-white\/15 { background-color: rgba(0, 0, 0, 0.08); }
+html[data-theme='light'] .bg-white\/20 { background-color: rgba(0, 0, 0, 0.1); }
+html[data-theme='light'] .bg-white\/\[0\.04\] { background-color: rgba(0, 0, 0, 0.03); }
+html[data-theme='light'] .bg-white\/\[0\.05\] { background-color: rgba(0, 0, 0, 0.035); }
+html[data-theme='light'] .bg-white\/\[0\.06\] { background-color: rgba(0, 0, 0, 0.04); }
+html[data-theme='light'] .bg-white\/\[0\.07\] { background-color: rgba(0, 0, 0, 0.045); }
+html[data-theme='light'] .bg-white\/\[0\.08\] { background-color: rgba(0, 0, 0, 0.05); }
+html[data-theme='light'] .bg-white\/\[0\.09\] { background-color: rgba(0, 0, 0, 0.055); }
+html[data-theme='light'] .bg-white\/\[0\.11\] { background-color: rgba(0, 0, 0, 0.07); }
+html[data-theme='light'] [class*="hover:bg-white/"]:hover { background-color: rgba(0, 0, 0, 0.07); }
+html[data-theme='light'] .border-white\/5 { border-color: rgba(0, 0, 0, 0.05); }
+html[data-theme='light'] .border-white\/8 { border-color: rgba(0, 0, 0, 0.07); }
+html[data-theme='light'] .border-white\/10 { border-color: rgba(0, 0, 0, 0.09); }
+html[data-theme='light'] .border-white\/12 { border-color: rgba(0, 0, 0, 0.1); }
+html[data-theme='light'] .border-white\/15 { border-color: rgba(0, 0, 0, 0.13); }
+html[data-theme='light'] .border-white\/20 { border-color: rgba(0, 0, 0, 0.16); }
+html[data-theme='light'] .border-white\/25 { border-color: rgba(0, 0, 0, 0.19); }
+html[data-theme='light'] .border-white\/30 { border-color: rgba(0, 0, 0, 0.22); }
+html[data-theme='light'] .border-white\/35 { border-color: rgba(0, 0, 0, 0.25); }
+html[data-theme='light'] .border-white\/40 { border-color: rgba(0, 0, 0, 0.28); }
+html[data-theme='light'] [class*="hover:border-white/"]:hover { border-color: rgba(0, 0, 0, 0.28); }

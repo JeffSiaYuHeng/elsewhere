@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+/**
+ * Cross-provider CLI helper for agents (pi, codex, claude) to drive the
+ * current conversation's built-in Playwright browser with observationVersion,
+ * tabId binding, preconditions, batch steps, and independent verification.
+ */
+const base = process.env.WB_API_BASE || 'http://100.80.13.37:4020';
+const runToken = process.env.WB_RUN_TOKEN || '';
+const sid = process.env.WB_SESSION_ID || '';
+
+if (!runToken && !sid) {
+  console.error(JSON.stringify({ ok: false, error: 'BROWSER_NOT_BOUND', message: 'WB_RUN_TOKEN / WB_SESSION_ID is not set.' }));
+  process.exit(1);
+}
+
+const [, , cmd, ...rest] = process.argv;
+
+async function call(path, method = 'GET', body) {
+  const url = runToken
+    ? `${base}/api/browser/run/${encodeURIComponent(runToken)}${path}`
+    : `${base}/api/sessions/${encodeURIComponent(sid)}/browser${path}`;
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(runToken ? { 'X-WB-Run-Token': runToken } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.error(JSON.stringify({ ok: false, status: res.status, ...data }, null, 2));
+      process.exit(1);
+    }
+    console.log(JSON.stringify({ ok: true, ...data }, null, 2));
+  } catch (err) {
+    console.error(JSON.stringify({ ok: false, error: 'BROWSER_UNAVAILABLE', message: err.message }, null, 2));
+    process.exit(1);
+  }
+}
+
+function parseJsonOrVal(arg) {
+  if (!arg) return undefined;
+  if (arg.startsWith('{') || arg.startsWith('[')) return JSON.parse(arg);
+  if (/^e\d+$/.test(arg)) return { ref: arg };
+  return { selector: arg };
+}
+
+(async () => {
+  switch (cmd) {
+    case 'state':
+      return call('/state');
+    case 'snapshot':
+      return call('/snapshot', 'POST', rest[0]?.startsWith('{') ? JSON.parse(rest[0]) : { tabId: rest[0] || undefined });
+    case 'action':
+      return call('/action', 'POST', { ...JSON.parse(rest.join(' ')), source: 'agent' });
+    case 'batch':
+      return call('/batch', 'POST', { ...JSON.parse(rest.join(' ')), source: 'agent' });
+    case 'navigate':
+      return call('/action', 'POST', { type: 'navigate', url: rest[0], tabId: rest[1], source: 'agent' });
+    case 'click':
+      return call('/action', 'POST', { type: 'click', target: parseJsonOrVal(rest[0]), source: 'agent' });
+    case 'fill':
+      return call('/action', 'POST', { type: 'fill', target: parseJsonOrVal(rest[0]), value: rest.slice(1).join(' '), source: 'agent' });
+    case 'select':
+      return call('/action', 'POST', { type: 'select', target: parseJsonOrVal(rest[0]), value: rest[1], source: 'agent' });
+    case 'switch-tab':
+      return call('/action', 'POST', { type: 'switch_tab', tabId: rest[0], source: 'agent' });
+    case 'new-tab':
+      return call('/action', 'POST', { type: 'new_tab', url: rest[0], source: 'agent' });
+    case 'verify': {
+      if (rest[0]?.startsWith('{')) {
+        return call('/verify', 'POST', JSON.parse(rest.join(' ')));
+      }
+      const vtype = rest[0];
+      if (vtype === 'url' || vtype === 'text') {
+        return call('/verify', 'POST', { type: vtype, expected: rest.slice(1).join(' ') });
+      }
+      return call('/verify', 'POST', { type: vtype, target: parseJsonOrVal(rest[1]), expected: rest.slice(2).join(' ') });
+    }
+    case 'takeover':
+      return call('/takeover', 'POST', { reason: rest.join(' ') || '需要用户手动登录 / 验证' });
+    default:
+      console.error('Usage: wb-browser <state|snapshot|action|batch|navigate|click|fill|select|switch-tab|new-tab|verify|takeover> [args]');
+      process.exit(1);
+  }
+})();

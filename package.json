@@ -1,0 +1,18 @@
+{
+  "name": "elsewhere",
+  "version": "1.0.0",
+  "description": "Multi-CLI remote workbench: Pi, Claude, Codex and Copilot over Tailscale",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:adapters": "node --test test/adapters.test.mjs",
+    "check": "node --check server.mjs && node --check server/cron.mjs && node --check server/events.mjs && node --check server/mission.mjs && node --check server/worktree.mjs && node --check server/approvals.mjs && node --check adapters/acp.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}

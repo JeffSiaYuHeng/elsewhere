@@ -1,11 +1,12 @@
-# pi-remote Project Instructions
+# Elsewhere Project Instructions
 
-This is `pi-remote`, a Node.js/ESM-based remote control application and browser automation toolset for Pi and browser control integration.
+This is `Elsewhere` (repo directory `pi-remote`), a Node.js/ESM-based multi-CLI remote workbench: a Tailscale-hosted web chat that drives Pi, Claude, Codex and Copilot adapters, plus shared browser automation.
 
 ## Architecture
-- `server.mjs`: Main application server.
+- `server.mjs`: Main application server (sessions, SSE, STT proxy, settings).
 - `browser-manager.mjs`, `browser-mcp.mjs`, `browser-tools.mjs`: Browser automation and MCP tools.
-- `adapters/`, `skills/`, `web/`: Integrations, skills, and frontend UI assets.
+- `adapters/`: CLI providers (pi, claude, codex, copilot).
+- `skills/`, `web/`: Agent skills and the React frontend.
 
 ## Guidelines
 - Use ES modules (`.mjs`).
