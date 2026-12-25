@@ -1773,6 +1773,7 @@ function buildCurrentMissionSnapshot() {
 const agentHooks = new AgentHookRegistry();
 
 const v2Routes = createV2RouteHandler({
+  webPush,
   sessions,
   activeRuns,
   createSession,

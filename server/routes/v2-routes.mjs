@@ -57,6 +57,7 @@ export function createV2RouteHandler({
   homeDir,
   getAppSettings,
   updateElsewhereCredentials,
+  webPush = null,
 }) {
   function importExternalSession({ source, externalId, title, cwd, model, filePath }) {
     const cleanSource = String(source || '').trim();
