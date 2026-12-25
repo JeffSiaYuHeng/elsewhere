@@ -12,7 +12,7 @@ import { SnapshotManager } from './snapshots.mjs';
 import { parseCron, cronMatches, nextRun, minuteKey } from './server/cron.mjs';
 import { replayReset } from './server/events.mjs';
 import { buildMissionSnapshot } from './server/mission.mjs';
-import { ApprovalStore, formatApprovalPreview, DEFAULT_APPROVAL_TIMEOUT_MS } from './server/approvals.mjs';
+import { ApprovalStore, formatApprovalPreview, DEFAULT_APPROVAL_TIMEOUT_MS, publicApproval } from './server/approvals.mjs';
 import { createWorktree, worktreeStatus, removeWorktree } from './server/worktree.mjs';
 import { maskSecret, writeJsonAtomic, readJsonArray, tokenEquals } from './server/json-store.mjs';
 import { runGit, safeRelPath, listGitChanges, fileDiff } from './server/git-review.mjs';
