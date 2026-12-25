@@ -1,5 +1,8 @@
 node_modules/
-web/dist/
+web/node_modules/
+*.bak
 *.bak-*
+.env
+.env.*
+!.env.example
 .DS_Store
-*.log
