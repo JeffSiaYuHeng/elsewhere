@@ -17,6 +17,7 @@ import { createWorktree, worktreeStatus, removeWorktree } from './server/worktre
 import { maskSecret, writeJsonAtomic, readJsonArray, tokenEquals } from './server/json-store.mjs';
 import { runGit, safeRelPath, listGitChanges, fileDiff } from './server/git-review.mjs';
 import { createAuthGuard } from './server/auth.mjs';
+import { createMcpHandler } from './server/mcp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
@@ -2085,6 +2086,252 @@ async function listMentionFiles(root, query, limit = 20) {
   return results.slice(0, limit);
 }
 
+
+// ---------------------------------------------------------------------------
+// Elsewhere MCP Server (Streamable HTTP at /mcp + stdio bridge)
+// ---------------------------------------------------------------------------
+function buildCurrentMissionSnapshot() {
+  let disk = null;
+  try {
+    const st = fs.statfsSync(DATA_DIR);
+    disk = { freeBytes: st.bavail * st.bsize, totalBytes: st.blocks * st.bsize };
+  } catch {}
+  const snapshot = buildMissionSnapshot({
+    sessions,
+    activeRuns,
+    approvals: approvalStore.pending(),
+    now: Date.now(),
+    schedules: schedules.map((sg) => {
+      const pub = publicSchedule(sg);
+      return {
+        id: pub.id,
+        name: pub.name,
+        enabled: pub.enabled,
+        cron: pub.cron,
+        timezone: pub.timezone,
+        cwd: pub.cwd,
+        cli: pub.cli,
+        model: pub.model,
+        nextRunAt: pub.nextRunAt,
+        nextRunAtIso: pub.nextRunAtIso,
+        lastRunAt: pub.lastRunAt,
+        lastStatus: pub.lastStatus,
+        lastSessionId: pub.lastSessionId,
+      };
+    }),
+  });
+  return { ...snapshot, disk };
+}
+
+const mcpHandler = createMcpHandler({
+  publicOrigin: PUBLIC_ORIGIN,
+  listAdapters,
+  getDefaultAdapterId,
+  listSessions({ limit = 15, activeOnly = false } = {}) {
+    let list = Array.from(sessions.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+    if (activeOnly) list = list.filter((s) => activeRuns.has(s.id));
+    return list.slice(0, limit).map((s) => {
+      const active = activeRuns.get(s.id);
+      return {
+        id: s.id,
+        title: s.title,
+        cwd: s.cwd,
+        cli: s.cli || 'pi',
+        model: s.model,
+        running: Boolean(active),
+        runPhase: active?.assistantMsg?.runPhase || null,
+        worktree: s.worktree ? { branch: s.worktree.branch, path: s.worktree.path } : null,
+        updatedAt: s.updatedAt,
+        messageCount: s.messages.length,
+      };
+    });
+  },
+  getSession(sid, { detailed = false } = {}) {
+    const s = sessions.get(sid);
+    if (!s) return null;
+    if (!detailed) return s;
+    const active = activeRuns.get(s.id);
+    const lastAssistant = [...s.messages].reverse().find((m) => m.role === 'assistant') || null;
+    const pendingApprovals = approvalStore.pending().filter((a) => a.sessionId === s.id);
+    return {
+      id: s.id,
+      title: s.title,
+      cwd: s.cwd,
+      cli: s.cli || 'pi',
+      model: s.model,
+      permissionMode: s.permissionMode || 'full',
+      worktree: s.worktree || null,
+      running: Boolean(active),
+      activeRunId: active?.runId || null,
+      runPhase: active?.assistantMsg?.runPhase || null,
+      messageCount: s.messages.length,
+      updatedAt: s.updatedAt,
+      latestAssistantText: lastAssistant?.text ? String(lastAssistant.text).slice(-4000) : '',
+      latestAssistantError: lastAssistant?.error || null,
+      pendingApprovals: pendingApprovals.map((a) => ({
+        id: a.id,
+        title: a.title,
+        kind: a.kind,
+        createdAt: a.createdAt,
+      })),
+    };
+  },
+  async createSession({ title, cwd, cli, model, permissionMode, useWorktree, branchName } = {}) {
+    let input = {
+      title,
+      cwd: typeof cwd === 'string' && cwd ? cwd : HOME,
+      cli,
+      model,
+      permissionMode: permissionMode || 'auto',
+    };
+    if (useWorktree) {
+      const id = crypto.randomUUID();
+      const worktree = await createWorktree({
+        repoCwd: input.cwd,
+        id,
+        rootDir: WORKTREES_DIR,
+        ...(branchName ? { branchName } : {}),
+      });
+      input = {
+        ...input,
+        id,
+        cwd: worktree.path,
+        workspaceRoot: worktree.repoRoot,
+        worktree,
+      };
+    }
+    return createSession(input);
+  },
+  async startRun(session, prompt, opts = {}) {
+    if (opts.permissionMode) {
+      session.permissionMode = normalizePermissionMode(opts.permissionMode, session.permissionMode || 'auto');
+    }
+    const runId = await startRun(session, prompt, {});
+    const active = activeRuns.get(session.id);
+    return { runId: active?.runId || runId || null };
+  },
+  async abortSessionRun(sid) {
+    const session = sessions.get(sid);
+    if (!session) return { ok: false, error: `Session '${sid}' not found` };
+    const run = activeRuns.get(sid);
+    const adapter = getAdapter(session.cli);
+    const stopMode = adapter.capabilities?.stop || 'cancel';
+    if (!run) return { ok: true, alreadyFinished: true, stopMode };
+    run.aborted = true;
+    try { approvalStore.cancelForRun(sid, run.runId, 'aborted'); } catch {}
+    if (typeof run.cancel === 'function') {
+      try { run.cancel(); } catch {}
+      run.killTimer = setTimeout(() => {
+        if (!run.terminal) { try { run.proc?.kill('SIGKILL'); } catch {} }
+      }, 5000);
+    } else if (stopMode === 'cancel') {
+      try { run.proc?.kill('SIGTERM'); } catch {}
+      run.killTimer = setTimeout(() => {
+        if (!run.terminal) { try { run.proc?.kill('SIGKILL'); } catch {} }
+      }, 3000);
+    }
+    return { ok: true, alreadyFinished: false, runId: run.runId, stopMode };
+  },
+  getMissionSnapshot: buildCurrentMissionSnapshot,
+  async requestApproval({ title, detail, sessionId, cwd, kind } = {}) {
+    let targetSession = sessionId ? sessions.get(sessionId) : null;
+    if (!targetSession) {
+      targetSession = createSession({
+        title: `Approval: ${String(title || '').slice(0, 40)}`,
+        cwd: cwd || HOME,
+        cli: getDefaultAdapterId(),
+        permissionMode: 'ask',
+      });
+    }
+    const { record, promise } = approvalStore.create({
+      sessionId: targetSession.id,
+      runId: `mcp-${crypto.randomUUID().slice(0, 8)}`,
+      messageId: null,
+      toolCallId: `mcp-approval-${crypto.randomUUID().slice(0, 8)}`,
+      cli: targetSession.cli || 'mcp',
+      cwd: cwd || targetSession.cwd || HOME,
+      title,
+      kind: kind || 'external',
+      preview: detail || '',
+      locations: [],
+      options: [
+        { optionId: 'allow_once', name: 'Approve', kind: 'allow_once' },
+        { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
+      ],
+    });
+    const decision = await promise;
+    return {
+      approvalId: record.id,
+      sessionId: targetSession.id,
+      decision: decision?.decision || decision?.status || 'unknown',
+      reason: decision?.reason || null,
+    };
+  },
+  async browserOpen({ url: targetUrl, sessionId, title } = {}) {
+    let session = sessionId ? sessions.get(sessionId) : null;
+    if (!session) {
+      session = createSession({
+        title: title || `Browser: ${String(targetUrl || '').slice(0, 40)}`,
+        cwd: HOME,
+        cli: getDefaultAdapterId(),
+      });
+    }
+    const bKey = browserManager.bindSession(session.id, session.browserKey || session.id);
+    const out = await browserManager.performAction(session.id, bKey, {
+      action: 'goto',
+      url: targetUrl,
+    });
+    const state = await browserManager.getPublicState(bKey);
+    return {
+      sessionId: session.id,
+      url: state?.url || targetUrl,
+      title: state?.title || '',
+      takeoverActive: Boolean(state?.takeover?.active),
+      result: out,
+    };
+  },
+  async browserAction({ sessionId, action, args = {} } = {}) {
+    const session = sessions.get(sessionId);
+    if (!session) throw new Error(`Session '${sessionId}' not found`);
+    const bKey = browserManager.bindSession(session.id, session.browserKey || session.id);
+    if (action === 'read' || action === 'snapshot') {
+      const snapshot = await browserManager.snapshot(session.id, bKey, {
+        tabId: args.tabId || null,
+        source: 'mcp',
+      });
+      const state = await browserManager.getPublicState(bKey);
+      return { sessionId: session.id, action, snapshot, url: state?.url || '', title: state?.title || '' };
+    }
+    if (action === 'request_takeover' || action === 'takeover') {
+      const state = await browserManager.startTakeover(session.id, bKey, args.reason || 'Human intervention requested via MCP');
+      return { sessionId: session.id, action, takeoverActive: true, state };
+    }
+    if (action === 'verify') {
+      const out = await browserManager.verify(session.id, bKey, args);
+      return { sessionId: session.id, action, result: out };
+    }
+    if (action === 'screenshot') {
+      const state = await browserManager.getPublicState(bKey);
+      return {
+        sessionId: session.id,
+        action,
+        url: state?.url || '',
+        title: state?.title || '',
+        screenshotEndpoint: `${PUBLIC_ORIGIN.replace(/\/$/, '')}/api/sessions/${encodeURIComponent(session.id)}/browser/screenshot`,
+      };
+    }
+    const out = await browserManager.performAction(session.id, bKey, { action, ...args });
+    return { sessionId: session.id, action, result: out };
+  },
+  async browserClose(sessionId) {
+    const session = sessions.get(sessionId);
+    if (!session) return { ok: false, error: `Session '${sessionId}' not found` };
+    const bKey = session.browserKey || session.id;
+    await browserManager.closeSession(session.id, bKey);
+    return { ok: true, sessionId: session.id };
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
@@ -2098,7 +2345,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    if (method === 'GET' && !pathname.startsWith('/api/')) {
+    if (method === 'GET' && !pathname.startsWith('/api/') && pathname !== '/mcp') {
       return serveStatic(res, pathname === '/' ? 'index.html' : pathname.slice(1));
     }
 
@@ -2126,6 +2373,45 @@ const server = http.createServer(async (req, res) => {
 
     if (authGuard.enabled && !authGuard.isExempt(pathname) && !authGuard.isAuthorized(req, url)) {
       return sendJson(res, 401, { error: 'Authentication required (provide Authorization: Bearer <ELSEWHERE_TOKEN>)' });
+    }
+
+    if (pathname === '/mcp') {
+      if (method === 'GET') {
+        return sendJson(res, 200, {
+          name: 'elsewhere',
+          version: '1.1.0',
+          transport: 'streamable-http',
+          endpoint: `${PUBLIC_ORIGIN.replace(/\/$/, '')}/mcp`,
+          tools: mcpHandler.tools.map((t) => ({ name: t.name, description: t.description })),
+        });
+      }
+      if (method === 'POST') {
+        const body = await readBody(req).catch(() => null);
+        if (!body) {
+          return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+        }
+        if (Array.isArray(body)) {
+          const results = [];
+          for (const item of body) {
+            const out = await mcpHandler.handleMessage(item);
+            if (out !== null) results.push(out);
+          }
+          if (results.length === 0) {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          return sendJson(res, 200, results);
+        }
+        const out = await mcpHandler.handleMessage(body);
+        if (out === null) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        return sendJson(res, 200, out);
+      }
+      return sendJson(res, 405, { error: 'Method not allowed' });
     }
 
     if (method === 'GET' && pathname.startsWith('/api/uploads/')) {

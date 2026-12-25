@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+/**
+ * Registers the Elsewhere MCP server and agent skill across all installed
+ * CLI agents on this host (Claude Code, Codex, Pi, and ~/.agents/skills).
+ * Safe & idempotent.
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const HOME = os.homedir();
+const ROOT = path.resolve(__dirname, '..');
+const MCP_BIN = path.join(ROOT, 'bin', 'elsewhere-mcp');
+const SKILL_SRC = path.join(ROOT, 'skills', 'elsewhere', 'SKILL.md');
+const API_BASE = process.env.ELSEWHERE_API_BASE || 'http://100.80.13.37:4020';
+
+function upsertJsonMcp(filePath) {
+  let data = {};
+  if (fs.existsSync(filePath)) {
+    try {
+      data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (e) {
+      console.warn(`[skip] Could not parse ${filePath}: ${e.message}`);
+      return false;
+    }
+  } else {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  }
+  if (!data.mcpServers || typeof data.mcpServers !== 'object') data.mcpServers = {};
+  data.mcpServers.elsewhere = {
+    command: MCP_BIN,
+    args: [],
+    env: {
+      ELSEWHERE_API_BASE: API_BASE,
+    },
+  };
+  fs.writeFileSync(`${filePath}.tmp`, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(`${filePath}.tmp`, filePath);
+  console.log(`[ok] Registered elsewhere MCP in ${filePath}`);
+  return true;
+}
+
+// 1. Install agent skill into ~/.agents/skills/elsewhere/SKILL.md
+const skillDestDir = path.join(HOME, '.agents', 'skills', 'elsewhere');
+fs.mkdirSync(skillDestDir, { recursive: true });
+fs.copyFileSync(SKILL_SRC, path.join(skillDestDir, 'SKILL.md'));
+console.log(`[ok] Installed skill -> ${path.join(skillDestDir, 'SKILL.md')}`);
+
+// 2. Claude Code (~/.claude.json)
+const claudeJson = path.join(HOME, '.claude.json');
+if (fs.existsSync(claudeJson)) {
+  upsertJsonMcp(claudeJson);
+}
+
+// 3. Pi (~/.pi/agent/mcp.json)
+const piDir = path.join(HOME, '.pi');
+if (fs.existsSync(piDir)) {
+  upsertJsonMcp(path.join(piDir, 'agent', 'mcp.json'));
+}
+
+// 4. Codex (~/.codex/config.toml)
+const codexToml = path.join(HOME, '.codex', 'config.toml');
+if (fs.existsSync(codexToml)) {
+  let content = fs.readFileSync(codexToml, 'utf8');
+  const block = `\n[mcp_servers.elsewhere]\ncommand = "${MCP_BIN}"\nargs = []\n\n[mcp_servers.elsewhere.env]\nELSEWHERE_API_BASE = "${API_BASE}"\n`;
+  if (!content.includes('[mcp_servers.elsewhere]')) {
+    fs.writeFileSync(codexToml, content.trimEnd() + '\n' + block);
+    console.log(`[ok] Registered elsewhere MCP in ${codexToml}`);
+  } else {
+    console.log(`[ok] elsewhere MCP already present in ${codexToml}`);
+  }
+}
+
+console.log('Done! All detected agents can now discover and invoke Elsewhere MCP.');
