@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { discoverExternalSessions, extractTranscriptPreview } from '../services/discovery.mjs';
 import { mergeWorktree, removeWorktree, worktreeStatus } from '../worktree.mjs';
+import { STT_MODEL_CATALOG } from '../services/stt.mjs';
+import { listProviderCredentials, updateProviderCredential } from '../services/credentials.mjs';
 
 export function buildProjectSpaces(sessionsMap, activeRunsMap) {
   const groups = new Map();
@@ -53,6 +55,8 @@ export function createV2RouteHandler({
   sendJson,
   readBody,
   homeDir,
+  getAppSettings,
+  updateElsewhereCredentials,
 }) {
   function importExternalSession({ source, externalId, title, cwd, model, filePath }) {
     const cleanSource = String(source || '').trim();
@@ -95,6 +99,70 @@ export function createV2RouteHandler({
   }
 
   async function handle(req, res, { method, pathname, url }) {
+    // 0. STT model catalog & Unified Provider / API Key Management
+    if (method === 'GET' && pathname === '/api/stt/models') {
+      sendJson(res, 200, { models: STT_MODEL_CATALOG });
+      return true;
+    }
+
+    if (method === 'GET' && pathname === '/api/credentials') {
+      const data = listProviderCredentials({
+        homeDir,
+        elsewhereSettings: typeof getAppSettings === 'function' ? getAppSettings() : null,
+      });
+      sendJson(res, 200, data);
+      return true;
+    }
+
+    if (method === 'POST' && pathname === '/api/credentials/test') {
+      const body = await readBody(req).catch(() => ({}));
+      const stt = typeof getAppSettings === 'function' ? getAppSettings()?.stt : {};
+      const baseUrl = String(body.baseUrl || stt?.baseUrl || 'https://llm.onotape.one/v1').replace(/\/+$/, '');
+      const apiKey = String(body.apiKey || stt?.apiKey || '').trim();
+      if (!apiKey) {
+        sendJson(res, 400, { ok: false, error: 'No API key configured for test' });
+        return true;
+      }
+      try {
+        const t0 = Date.now();
+        const r = await fetch(`${baseUrl}/models`, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        const latencyMs = Date.now() - t0;
+        if (!r.ok) {
+          sendJson(res, 200, { ok: false, status: r.status, latencyMs, error: `Upstream HTTP ${r.status}` });
+          return true;
+        }
+        const json = await r.json().catch(() => ({}));
+        const count = Array.isArray(json?.data) ? json.data.length : 0;
+        sendJson(res, 200, { ok: true, status: r.status, latencyMs, modelCount: count });
+      } catch (err) {
+        sendJson(res, 200, { ok: false, error: err?.message || 'Connection failed' });
+      }
+      return true;
+    }
+
+    const credMatch = pathname.match(/^\/api\/credentials\/([a-z0-9_-]+)$/);
+    if (credMatch && (method === 'PATCH' || method === 'PUT')) {
+      const providerId = decodeURIComponent(credMatch[1]);
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const out = updateProviderCredential(providerId, body, {
+          homeDir,
+          updateElsewhere: updateElsewhereCredentials,
+        });
+        const refreshed = listProviderCredentials({
+          homeDir,
+          elsewhereSettings: typeof getAppSettings === 'function' ? getAppSettings() : null,
+        });
+        sendJson(res, 200, { ...out, ...refreshed });
+      } catch (err) {
+        sendJson(res, err.status || 400, { error: err.message });
+      }
+      return true;
+    }
+
     // 1. Discover external sessions (Antigravity, Claude, Codex, Pi)
     if (method === 'GET' && pathname === '/api/external-sessions') {
       const sourcesParam = url.searchParams.get('sources');

@@ -22,6 +22,7 @@ import { DEFAULT_TITLE_MODEL, normalizeTitleModel, generateSessionTitle, generat
 import { AgentHookRegistry } from './server/services/agent-hooks.mjs';
 import { discoverExternalSessions } from './server/services/discovery.mjs';
 import { createV2RouteHandler } from './server/routes/v2-routes.mjs';
+import { DEFAULT_STT_MODEL, transcribeAudio } from './server/services/stt.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
@@ -95,7 +96,7 @@ const DEFAULT_STT = {
   enabled: true,
   baseUrl: 'https://llm.onotape.one/v1',
   apiKey: '',
-  model: 'whisper-large-v3-turbo',
+  model: DEFAULT_STT_MODEL,
   language: 'auto',
 };
 
@@ -2110,6 +2111,14 @@ const v2Routes = createV2RouteHandler({
   sendJson,
   readBody,
   homeDir: HOME,
+  getAppSettings: () => appSettings,
+  updateElsewhereCredentials: ({ baseUrl, apiKey, model, clearKey }) => {
+    if (baseUrl) appSettings.stt.baseUrl = baseUrl;
+    if (model) appSettings.stt.model = model;
+    if (clearKey) appSettings.stt.apiKey = '';
+    else if (apiKey) appSettings.stt.apiKey = apiKey;
+    persistSettings();
+  },
 });
 
 const mcpHandler = createMcpHandler({
@@ -2891,32 +2900,20 @@ const server = http.createServer(async (req, res) => {
 
       const mimeType = typeof body.mimeType === 'string' && body.mimeType ? body.mimeType : 'audio/webm';
       const filename = typeof body.filename === 'string' && body.filename ? body.filename : 'speech.webm';
-      const form = new FormData();
-      form.append('file', new Blob([audioBytes], { type: mimeType }), filename);
-      form.append('model', stt.model || 'whisper-large-v3-turbo');
-      if (stt.language && stt.language !== 'auto') form.append('language', stt.language);
-
       try {
-        const upstream = await fetch(`${stt.baseUrl.replace(/\/+$/, '')}/audio/transcriptions`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${stt.apiKey}` },
-          body: form,
-          signal: AbortSignal.timeout(90_000),
+        const out = await transcribeAudio({
+          baseUrl: stt.baseUrl,
+          apiKey: stt.apiKey,
+          model: stt.model || DEFAULT_STT_MODEL,
+          language: stt.language || 'auto',
+          audioBytes,
+          mimeType,
+          filename,
         });
-        const raw = await upstream.text();
-        let data = {};
-        try {
-          data = JSON.parse(raw);
-        } catch {}
-        if (!upstream.ok) {
-          const detail =
-            data?.error?.message || data?.message || raw.slice(0, 300) || `HTTP ${upstream.status}`;
-          return sendJson(res, 502, { error: `STT 服务返回 ${upstream.status}：${detail}` });
-        }
-        return sendJson(res, 200, { text: String(data.text || ''), model: stt.model });
+        return sendJson(res, 200, out);
       } catch (err) {
         const msg = err?.name === 'TimeoutError' ? '请求超时' : err?.message || String(err);
-        return sendJson(res, 502, { error: `STT 请求失败：${msg}` });
+        return sendJson(res, err?.status || 502, { error: `STT 请求失败：${msg}` });
       }
     }
 

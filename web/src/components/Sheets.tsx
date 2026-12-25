@@ -1007,11 +1007,12 @@ export function SettingsSheet({
   const [enabled, setEnabled] = useState(false);
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'keys'>('general');
   const [model, setModel] = useState('whisper-large-v3-turbo');
   const [language, setLanguage] = useState('auto');
   const [autoResume, setAutoResume] = useState(true);
   const [autoTitle, setAutoTitle] = useState(true);
-  const [titleModel, setTitleModel] = useState('gemini-flash-lite-latest');
+  const [titleModel, setTitleModel] = useState('gemini-3.5-flash-lite');
   const [queueMode, setQueueMode] = useState<'queue' | 'interrupt'>('queue');
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('dark');
   const [detailLevel, setDetailLevel] = useState<'compact' | 'standard' | 'detailed'>(
@@ -1049,7 +1050,7 @@ export function SettingsSheet({
     setApiKey('');
     setAutoResume(settings?.autoResume !== false);
     setAutoTitle(settings?.autoTitle !== false);
-    setTitleModel(settings?.titleModel || 'gemini-flash-lite-latest');
+    setTitleModel(settings?.titleModel || 'gemini-3.5-flash-lite');
     setQueueMode(settings?.queueMode === 'interrupt' ? 'interrupt' : 'queue');
     setTheme(settings?.theme || 'dark');
     setDetailLevel(settings?.detailLevel || 'standard');
@@ -1082,6 +1083,31 @@ export function SettingsSheet({
 
   return (
     <SheetShell open={open} onClose={onClose} title="Settings">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-black/50 p-1">
+        <button
+          type="button"
+          onClick={() => setSettingsTab('general')}
+          className={`rounded-lg py-1.5 text-[12.5px] font-medium transition ${
+            settingsTab === 'general' ? 'bg-[#eceef2] text-black' : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          {tr('通用与语音', 'General & Voice')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSettingsTab('keys')}
+          className={`rounded-lg py-1.5 text-[12.5px] font-medium transition ${
+            settingsTab === 'keys' ? 'bg-[#eceef2] text-black' : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          {tr('API Key 与服务商', 'API Keys & Providers')}
+        </button>
+      </div>
+
+      {settingsTab === 'keys' ? (
+        <ProviderKeysPanel />
+      ) : (
+        <>
       <div className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#16181d] px-3.5 py-3">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -1254,8 +1280,28 @@ export function SettingsSheet({
         </label>
       </div>
 
+      <div className="flex flex-wrap gap-1.5">
+        {['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash-preview', 'whisper-large-v3-turbo'].map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setModel(m)}
+            className={`rounded-lg border px-2 py-0.5 font-mono text-[11px] transition ${
+              model === m
+                ? 'border-sky-400/50 bg-sky-500/20 text-sky-200'
+                : 'border-white/10 bg-white/[0.04] text-zinc-400 hover:bg-white/10 hover:text-zinc-200'
+            }`}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+
       <p className="m-0 text-[11.5px] leading-relaxed text-zinc-500">
-        {tr('走 OpenAI 兼容的 ', 'Calls the OpenAI-compatible ')}<span className="font-mono">/audio/transcriptions</span>{tr(' 接口，由 2MDB 网关转发到 Whisper。录音仅在本机与网关之间传输。', ' endpoint; 2MDB proxies it to Whisper. Recordings only travel between this device and the gateway.')}
+        {tr(
+          'Gemini 模型走 2MDB 多模态直连（零额外费用，支持中英混合）；Whisper 模型走 /audio/transcriptions。',
+          'Gemini models use 2MDB multimodal audio directly (zero extra cost); Whisper models use /audio/transcriptions.'
+        )}
       </p>
 
       <div className="mt-1 flex items-center gap-2 text-[13px] text-zinc-400">
@@ -1483,7 +1529,7 @@ export function SettingsSheet({
                 },
                 autoResume,
                 autoTitle,
-                titleModel: titleModel.trim() || 'gemini-flash-lite-latest',
+                titleModel: titleModel.trim() || 'gemini-3.5-flash-lite',
                 queueMode,
                 theme,
                 detailLevel,
@@ -1604,7 +1650,7 @@ export function SettingsSheet({
               },
               autoResume,
               autoTitle,
-              titleModel: titleModel.trim() || 'gemini-flash-lite-latest',
+              titleModel: titleModel.trim() || 'gemini-3.5-flash-lite',
               queueMode,
               theme,
               detailLevel,
@@ -1628,6 +1674,8 @@ export function SettingsSheet({
           {saving ? tr('保存中…', 'Saving…') : tr('保存', 'Save')}
         </button>
       </div>
+    </>
+      )}
     </SheetShell>
   );
 }

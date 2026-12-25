@@ -114,9 +114,26 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const discardRecordingRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    if (!recording) {
+      setRecordSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setRecordSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [recording]);
+
+  const cancelRecording = () => {
+    discardRecordingRef.current = true;
+    try { recorderRef.current?.stop(); } catch {}
+    setRecording(false);
+  };
   const [caret, setCaret] = useState(0);
   const [mentionItems, setMentionItems] = useState<MentionItem[]>([]);
   const [menuIndex, setMenuIndex] = useState(0);
@@ -394,7 +411,54 @@ export function Composer({
             }}
           />
 
-          {images.length > 0 && (
+          {(recording || transcribing) && (
+        <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#12141b]/95 px-3.5 py-2.5 shadow-lg sheet-enter">
+          {recording ? (
+            <>
+              <div className="flex items-center gap-2.5">
+                <span className="record-pulse h-2.5 w-2.5 rounded-full bg-red-500" />
+                <div className="flex h-5 items-center gap-1" aria-hidden="true">
+                  <span className="voice-bar h-3.5 w-[3px] rounded-full bg-red-400" />
+                  <span className="voice-bar h-5 w-[3px] rounded-full bg-red-400" />
+                  <span className="voice-bar h-4 w-[3px] rounded-full bg-red-400" />
+                  <span className="voice-bar h-5 w-[3px] rounded-full bg-red-400" />
+                  <span className="voice-bar h-3 w-[3px] rounded-full bg-red-400" />
+                </div>
+                <span className="font-mono text-[12.5px] tabular-nums text-red-200">
+                  {String(Math.floor(recordSec / 60)).padStart(2, '0')}:{String(recordSec % 60).padStart(2, '0')}
+                </span>
+                <span className="text-[12px] text-zinc-400">
+                  {tr('正在录音…', 'Recording…')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={cancelRecording}
+                  className="rounded-lg border border-white/12 px-2.5 py-1 text-[12px] text-zinc-300 transition hover:bg-white/10"
+                >
+                  {tr('取消', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={stopRecording}
+                  className="rounded-lg bg-red-500 px-2.5 py-1 text-[12px] font-medium text-white transition hover:bg-red-400"
+                >
+                  {tr('完成转写', 'Transcribe')}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex w-full items-center gap-2.5 text-[12.5px] text-sky-200">
+              <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+              <span>{tr('正在通过语音模型转写…', 'Transcribing voice…')}</span>
+              <div className="skeleton-shimmer ml-auto h-2 w-24 rounded-full" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {images.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {images.map((img) => (
                 <div
