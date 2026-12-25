@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
   resolveBin,
@@ -7,11 +10,43 @@ import {
   BROWSER_MCP_PATH,
 } from './base.mjs';
 
-const CODEX_MODELS = [
+const FALLBACK_CODEX_MODELS = [
   { id: 'default', name: 'Codex Default', reasoning: true },
-  { id: 'o3', name: 'OpenAI o3', reasoning: true },
-  { id: 'gpt-5', name: 'GPT-5', reasoning: true },
+  { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', reasoning: true },
+  { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', reasoning: true },
+  { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra', reasoning: true },
+  { id: 'gpt-6.1-terra', name: 'GPT-6.1 Terra', reasoning: true },
+  { id: 'gpt-6.1-sol', name: 'GPT-6.1-Sol', reasoning: true },
+  { id: 'gpt-6-astra', name: 'GPT-6-Astra', reasoning: true },
+  { id: 'gpt-6-sol', name: 'GPT-6-Sol', reasoning: true },
+  { id: 'gpt-6-luna', name: 'GPT-6-Luna', reasoning: true },
+  { id: 'gpt-5.6-luna', name: 'GPT-5.6-Luna', reasoning: true },
 ];
+
+function loadCodexModels() {
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const cachePath = path.join(codexHome, 'models_cache.json');
+  try {
+    const raw = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    const list = Array.isArray(raw?.models) ? raw.models : [];
+    const visible = list
+      .filter((m) => m?.slug && m.visibility === 'list' && m.supported_in_api !== false)
+      .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999))
+      .map((m) => ({
+        id: m.slug,
+        name: m.display_name || m.slug,
+        reasoning: Array.isArray(m.supported_reasoning_levels)
+          ? m.supported_reasoning_levels.length > 0
+          : true,
+      }));
+    if (visible.length > 0) {
+      return [{ id: 'default', name: 'Codex Default', reasoning: true }, ...visible];
+    }
+  } catch {
+    // Fall back to static list if models_cache.json is missing or unreadable
+  }
+  return FALLBACK_CODEX_MODELS;
+}
 
 export const codexAdapter = {
   id: 'codex',
@@ -35,7 +70,7 @@ export const codexAdapter = {
   },
 
   getModels() {
-    return CODEX_MODELS;
+    return loadCodexModels();
   },
 
   getDefaultModel() {

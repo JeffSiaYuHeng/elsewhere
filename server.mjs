@@ -2238,7 +2238,7 @@ const server = http.createServer(async (req, res) => {
   const method = req.method || 'GET';
 
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
-  if (PUBLIC_ORIGIN && !req.socket.encrypted && forwardedProto !== 'https') {
+  if (process.env.FORCE_HTTPS_REDIRECT === '1' && PUBLIC_ORIGIN && !req.socket.encrypted && forwardedProto !== 'https') {
     res.writeHead(308, { Location: `${PUBLIC_ORIGIN}${req.url || '/'}` });
     res.end();
     return;
