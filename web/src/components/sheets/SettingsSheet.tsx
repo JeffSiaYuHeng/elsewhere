@@ -1,3 +1,4 @@
+import { ProviderKeysPanel } from '../ProviderKeysPanel';
 import { useEffect, useState } from 'react';
 import {
   Activity,

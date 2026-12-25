@@ -1,3 +1,5 @@
+import { useMobileWakeLock } from './hooks/useMobileWakeLock';
+import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ChevronDown, Folder, Globe, ListOrdered, Menu, MoreVertical, PanelRight, Plus, X } from 'lucide-react';
 import type {
