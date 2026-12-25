@@ -117,7 +117,7 @@ export function createV2RouteHandler({
     if (method === 'POST' && pathname === '/api/credentials/test') {
       const body = await readBody(req).catch(() => ({}));
       const stt = typeof getAppSettings === 'function' ? getAppSettings()?.stt : {};
-      const baseUrl = String(body.baseUrl || stt?.baseUrl || 'https://llm.onotape.one/v1').replace(/\/+$/, '');
+      const baseUrl = String(body.baseUrl || stt?.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
       const apiKey = String(body.apiKey || stt?.apiKey || '').trim();
       if (!apiKey) {
         sendJson(res, 400, { ok: false, error: 'No API key configured for test' });

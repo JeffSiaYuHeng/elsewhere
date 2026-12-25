@@ -98,7 +98,7 @@ export default function App() {
   const [draftCli, setDraftCli] = useState('pi');
   const [draftModel, setDraftModel] = useState('najib');
   const [draftThinking, setDraftThinking] = useState('medium');
-  const [draftCwd, setDraftCwd] = useState('/home/jsyh');
+  const [draftCwd, setDraftCwd] = useState('~');
   const [draftPermissionMode, setDraftPermissionMode] = useState<PermissionMode>('ask');
   const [draftIsolate, setDraftIsolate] = useState(false);
   const [worktreeOpen, setWorktreeOpen] = useState(false);
@@ -794,7 +794,7 @@ export default function App() {
         setDraftCli(cfg.defaultCli || 'pi');
         setDraftModel(cfg.defaultModel || 'najib');
         setDraftThinking(cfg.defaultThinking || 'medium');
-        setDraftCwd(cfg.homeDir || '/home/jsyh');
+        setDraftCwd(cfg.homeDir || '~');
       } catch (err) {
         setConnState('offline');
         setConnBanner(tr(`加载配置失败：${(err as Error).message}`, `Failed to load config: ${(err as Error).message}`));
@@ -2106,7 +2106,7 @@ export default function App() {
           earlierLoading={earlierLoading}
           appName={config?.appName || 'Elsewhere'}
           hostname={config?.hostname || 'jsyh'}
-          homeDir={config?.homeDir || '/home/jsyh'}
+          homeDir={config?.homeDir || '~'}
           streaming={isStreaming}
           savedScroll={selectedId ? scrollBySession[selectedId] : undefined}
           onSaveScroll={handleSaveScroll}

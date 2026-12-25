@@ -6,7 +6,7 @@
  */
 const readline = require('node:readline');
 
-const API_BASE = (process.env.ELSEWHERE_API_BASE || 'http://100.80.13.37:4020').replace(/\/$/, '');
+const API_BASE = (process.env.ELSEWHERE_API_BASE || 'http://127.0.0.1:4020').replace(/\/$/, '');
 const TOKEN = process.env.ELSEWHERE_TOKEN || '';
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

@@ -195,7 +195,7 @@ export function ProviderKeysPanel() {
                   <input
                     value={d.baseUrl}
                     onChange={(e) => updateDraft(p.id, 'baseUrl', e.target.value)}
-                    placeholder={p.id === 'claude' ? 'https://api.anthropic.com' : 'https://llm.onotape.one/v1'}
+                    placeholder={p.id === 'claude' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'}
                     className={inputCls}
                     spellCheck={false}
                   />

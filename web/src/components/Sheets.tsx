@@ -336,7 +336,7 @@ export function CwdSheet({
               onClose();
             }
           }}
-          placeholder="/home/jsyh/..."
+          placeholder="~/Projects/..."
           className="flex-1 rounded-xl border border-white/15 bg-black px-3 py-2.5 font-mono text-[13px] text-white outline-none focus:border-white/35"
         />
         <button
@@ -1233,7 +1233,7 @@ export function SettingsSheet({
         <input
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder="https://llm.onotape.one/v1"
+          placeholder="https://api.openai.com/v1"
           className={`${inputCls} font-mono text-[12.5px]`}
           spellCheck={false}
         />

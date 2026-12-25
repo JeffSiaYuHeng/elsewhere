@@ -5,7 +5,7 @@
  */
 import { BROWSER_TOOL_DEFINITIONS } from './browser-tools.mjs';
 
-const API_BASE = process.env.WB_API_BASE || 'http://100.80.13.37:4020';
+const API_BASE = process.env.WB_API_BASE || 'http://127.0.0.1:4020';
 const RUN_TOKEN = process.env.WB_RUN_TOKEN || '';
 const SESSION_ID = process.env.WB_SESSION_ID || '';
 

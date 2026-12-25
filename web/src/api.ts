@@ -406,9 +406,9 @@ export const api = {
   },
 };
 
-export function shortPath(p: string | undefined, homeDir = '/home/jsyh'): string {
-  if (!p) return 'jsyh';
-  if (p === homeDir) return 'jsyh';
+export function shortPath(p: string | undefined, homeDir = '~'): string {
+  if (!p) return '~';
+  if (p === homeDir) return '~';
   if (p.startsWith(homeDir + '/')) return p.slice(homeDir.length + 1);
   return p;
 }

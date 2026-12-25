@@ -16,9 +16,9 @@ Elsewhere 是部署在常开主机 `jsyh` 上的自托管“远程值班台”�
 
 ```
 手机/桌面浏览器
-   │ https://jsyh.tail79d22c.ts.net:8445   (Tailscale Serve, TLS)
+   │ https://your-host.tailnet.ts.net:8445   (Tailscale Serve, TLS)
    ▼
-Node http server  HOST=100.80.13.37  PORT=4020
+Node http server  HOST=127.0.0.1  PORT=4020
    │
    ├─ 静态文件  web/dist（Vite 产物，更新无需重启）
    ├─ REST API  /api/*
@@ -33,7 +33,7 @@ Node http server  HOST=100.80.13.37  PORT=4020
 - 服务单元：`systemctl --user pi-remote.service`（`Restart=on-failure`，`KillMode` 默认 `control-group`，`TimeoutStopSec` 默认 90s，无需改动）。
 - `Linger=yes`：用户注销/重启后用户服务仍会启动。
 - 非 HTTPS 访问会被 308 重定向到 `PUBLIC_ORIGIN`，保证麦克风与 PWA 所需的安全上下文。
-- `PUBLIC_ORIGIN` 默认 `https://jsyh.tail79d22c.ts.net:8445`，通知深链与 hook URL 都基于它。
+- `PUBLIC_ORIGIN` 默认 `https://your-host.tailnet.ts.net:8445`，通知深链与 hook URL 都基于它。
 
 ## 3. 代码结构
 
@@ -304,7 +304,7 @@ Webhook（`POST url`，JSON）：
   "model": "najib",
   "durationSec": 42,
   "preview": "（可选，≤160 字符）",
-  "url": "https://jsyh.tail79d22c.ts.net:8445/#s=<sessionId>",
+  "url": "https://your-host.tailnet.ts.net:8445/#s=<sessionId>",
   "ts": 1700000000000
 }
 ```
@@ -325,7 +325,7 @@ ntfy：`POST <url>/<topic>`，头部 `Title`、`Tags`（成功 ✅ / 中断 ⚠�
 {
   "id": "uuid", "name": "Nightly build", "enabled": true,
   "cron": "0 3 * * *", "timezone": "Asia/Singapore",
-  "cwd": "/home/jsyh/apps/foo", "cli": "pi", "model": "najib",
+  "cwd": "/home/user/apps/foo", "cli": "pi", "model": "najib",
   "thinking": "medium", "permissionMode": "auto",
   "prompt": "…", "notify": true,
   "lastRunAt": 0, "lastStatus": "completed", "lastSessionId": "…",
@@ -590,7 +590,7 @@ ntfy：`POST <url>/<topic>`，头部 `Title`、`Tags`（成功 ✅ / 中断 ⚠�
 | `stt` | 见下 | `{enabled,baseUrl,model,language,apiKey}`；apiKey 掩码 |
 
 通知默认：`enabled:false`、`provider:'webhook'`、`events:{success:true,failure:true,interrupted:false,schedule:true}`、`includePreview:true`。
-STT 默认：`enabled:true`、`baseUrl:'https://llm.onotape.one/v1'`、`model:'whisper-large-v3-turbo'`、`language:'auto'`；首次启动若为空会尝试从 `~/.pi/agent/models.json` 的 2MDB key 播种。
+STT 默认：`enabled:true`、`baseUrl:'https://api.openai.com/v1'`、`model:'whisper-large-v3-turbo'`、`language:'auto'`；首次启动若为空会尝试从 `~/.pi/agent/models.json` 的 2MDB key 播种。
 
 ## 22. 构建、测试与部署
 
@@ -615,7 +615,7 @@ rsync -az src/ jsyh:~/apps/pi-remote/web/src/
 # 2. 在 jsyh 上构建
 cd ~/apps/pi-remote/web && npx tsc --noEmit && npm run build
 # 3. 仅在改动 server/adapters 时重启（先确认无活跃运行）
-curl -s http://100.80.13.37:4020/api/health -H 'x-forwarded-proto: https'
+curl -s http://127.0.0.1:4020/api/health -H 'x-forwarded-proto: https'
 systemctl --user restart pi-remote.service
 ```
 
@@ -657,8 +657,8 @@ systemctl --user restart pi-remote.service
 systemctl --user status pi-remote.service
 journalctl --user -u pi-remote.service -f
 # 健康 / 用量
-curl -s http://100.80.13.37:4020/api/health -H 'x-forwarded-proto: https'
-curl -s 'http://100.80.13.37:4020/api/usage?days=7' -H 'x-forwarded-proto: https'
+curl -s http://127.0.0.1:4020/api/health -H 'x-forwarded-proto: https'
+curl -s 'http://127.0.0.1:4020/api/usage?days=7' -H 'x-forwarded-proto: https'
 # 数据文件
 ls -l ~/.pi/pi-remote/
 # Tailscale 服务映射

@@ -23,15 +23,17 @@ import { AgentHookRegistry } from './server/services/agent-hooks.mjs';
 import { discoverExternalSessions } from './server/services/discovery.mjs';
 import { createV2RouteHandler } from './server/routes/v2-routes.mjs';
 import { DEFAULT_STT_MODEL, transcribeAudio } from './server/services/stt.mjs';
+import { createSettingsStore, normalizeNotify } from './server/services/settings-store.mjs';
+import { createNotifier } from './server/services/notifier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
 const PUBLIC_DIR = path.join(__dirname, 'web', 'dist');
-const HOST = process.env.HOST || '100.80.13.37';
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 4020);
 // Canonical HTTPS origin: tailscale serve (8445 → this server) terminates TLS.
 // Plain-HTTP requests get redirected here so the PWA keeps a secure context (mic, service worker).
-const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || 'https://jsyh.tail79d22c.ts.net:8445';
+const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || `http://${HOST}:${PORT}`;
 const authGuard = createAuthGuard({ token: process.env.ELSEWHERE_TOKEN || '' });
 const HOME = os.homedir();
 const DATA_DIR = path.join(HOME, '.pi', 'pi-remote');
@@ -90,327 +92,28 @@ function getQuickDirs() {
 }
 
 // ---------------------------------------------------------------------------
-// App Settings
+// App Settings & Notifier (modularized in server/services/)
 // ---------------------------------------------------------------------------
-const DEFAULT_STT = {
-  enabled: true,
-  baseUrl: 'https://llm.onotape.one/v1',
-  apiKey: '',
-  model: DEFAULT_STT_MODEL,
-  language: 'auto',
-};
+const settingsStore = createSettingsStore({ settingsFile: SETTINGS_FILE, homeDir: HOME });
+const appSettings = settingsStore.get();
+const persistSettings = settingsStore.persist;
+const publicSettings = settingsStore.publicSettings;
+const publicNotify = settingsStore.publicNotify;
 
-const DEFAULT_NOTIFY = {
-  enabled: false,
-  provider: 'webhook',
-  url: '',
-  topic: '',
-  includePreview: true,
-  events: { success: true, failure: true, interrupted: false, schedule: true },
-};
-
-function normalizeNotify(stored) {
-  const n = stored && typeof stored === 'object' ? stored : {};
-  const ev = n.events && typeof n.events === 'object' ? n.events : {};
-  return {
-    enabled: n.enabled === true,
-    provider: n.provider === 'ntfy' ? 'ntfy' : 'webhook',
-    url: typeof n.url === 'string' ? n.url.trim() : '',
-    topic: typeof n.topic === 'string' ? n.topic.trim() : '',
-    includePreview: n.includePreview !== false,
-    events: {
-      success: ev.success !== false,
-      failure: ev.failure !== false,
-      interrupted: ev.interrupted === true,
-      schedule: ev.schedule !== false,
-    },
-  };
-}
-
-function seedSttKey(stt) {
-  if (stt.apiKey) return stt;
-  try {
-    const raw = fs.readFileSync(path.join(HOME, '.pi', 'agent', 'models.json'), 'utf8');
-    const key = JSON.parse(raw)?.providers?.['2mdb']?.apiKey;
-    if (typeof key === 'string' && key.trim()) stt.apiKey = key.trim();
-  } catch {}
-  return stt;
-}
-
-function loadSettings() {
-  let stored = {};
-  try {
-    stored = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) || {};
-  } catch {}
-  return {
-    ...stored,
-    autoResume: stored.autoResume !== false,
-    autoTitle: stored.autoTitle !== false,
-    runSummary: stored.runSummary !== false,
-    titleModel: normalizeTitleModel(stored.titleModel),
-    queueMode: stored.queueMode === 'interrupt' ? 'interrupt' : 'queue',
-    theme: ['light', 'dark', 'system'].includes(stored.theme) ? stored.theme : 'dark',
-    detailLevel: ['compact', 'standard', 'detailed'].includes(stored.detailLevel)
-      ? stored.detailLevel
-      : 'standard',
-    language: stored.language === 'en' ? 'en' : 'zh',
-    pinnedProjects: Array.isArray(stored.pinnedProjects)
-      ? stored.pinnedProjects.filter((p) => typeof p === 'string' && p.trim())
-      : [],
-    maxConcurrentRuns: (() => {
-      const n = Number(stored.maxConcurrentRuns);
-      return Number.isInteger(n) && n >= 1 && n <= 8 ? n : 4;
-    })(),
-    notify: normalizeNotify(stored.notify),
-    stt: seedSttKey({ ...DEFAULT_STT, ...(stored.stt || {}) }),
-  };
-}
-
-let appSettings = loadSettings();
-
-function persistSettings() {
-  try {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(appSettings, null, 2), { mode: 0o600 });
-  } catch (err) {
-    console.error(`failed to save settings: ${err?.message || err}`);
-  }
-}
-
-function publicSettings() {
-  const { apiKey, ...stt } = appSettings.stt;
-  return {
-    autoResume: appSettings.autoResume !== false,
-    autoTitle: appSettings.autoTitle !== false,
-    runSummary: appSettings.runSummary !== false,
-    titleModel: appSettings.titleModel || DEFAULT_TITLE_MODEL,
-    queueMode: appSettings.queueMode === 'interrupt' ? 'interrupt' : 'queue',
-    theme: appSettings.theme || 'dark',
-    detailLevel: appSettings.detailLevel || 'standard',
-    language: appSettings.language || 'zh',
-    pinnedProjects: Array.isArray(appSettings.pinnedProjects) ? appSettings.pinnedProjects : [],
-    maxConcurrentRuns: appSettings.maxConcurrentRuns || 4,
-    notify: publicNotify(),
-    stt: {
-      ...stt,
-      hasApiKey: Boolean(apiKey),
-      apiKeyHint: apiKey ? apiKey.slice(-4) : null,
-    },
-  };
-}
-
-
-function publicNotify() {
-  const n = normalizeNotify(appSettings.notify);
-  return {
-    enabled: n.enabled,
-    provider: n.provider,
-    url: maskSecret(n.url),
-    hasUrl: Boolean(n.url),
-    topic: n.topic ? `••••${n.topic.slice(-3)}` : '',
-    hasTopic: Boolean(n.topic),
-    includePreview: n.includePreview,
-    events: { ...n.events },
-  };
-}
-
-
-if (!fs.existsSync(SETTINGS_FILE)) persistSettings();
-
-
-// ---------------------------------------------------------------------------
-// Notifier (run completion alerts; never allowed to break a run)
-// ---------------------------------------------------------------------------
-const notifySeen = new Set();
-const notifyLastAt = new Map();
-
-function notifyStatusEvent(phase) {
-  if (phase === 'completed') return 'success';
-  if (phase === 'failed') return 'failure';
-  if (phase === 'interrupted') return 'interrupted';
-  return null;
-}
-
-function shortPreview(assistantMsg) {
-  const text = (assistantMsg.blocks || [])
-    .filter((b) => b.type === 'text' && b.text)
-    .map((b) => b.text)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return text ? text.slice(0, 160) : '';
-}
-
-async function maybeNotify(session, assistantMsg, runId) {
-  const cfg = normalizeNotify(appSettings.notify);
-  if (!cfg.enabled || !cfg.url) return;
-  if (deploying) return; // deploy-time interruption is expected, never an alarm
-  const phase = assistantMsg?.runPhase;
-  const eventName = notifyStatusEvent(phase);
-  if (!eventName) return;
-  if (!cfg.events[eventName]) return;
-  if (session.scheduleId && !cfg.events.schedule) return;
-  if (session.scheduleId) {
-    const sg = schedules.find((x) => x.id === session.scheduleId);
-    if (sg && sg.notify === false) return;
-  }
-  if (notifySeen.has(runId)) return;
-  const last = notifyLastAt.get(session.id) || 0;
-  if (Date.now() - last < NOTIFY_MIN_GAP_MS) return;
-
-  notifySeen.add(runId);
-  if (notifySeen.size > 500) {
-    for (const id of notifySeen) {
-      notifySeen.delete(id);
-      if (notifySeen.size <= 400) break;
-    }
-  }
-  notifyLastAt.set(session.id, Date.now());
-
-  const statusLabel =
-    phase === 'completed' ? 'completed' : phase === 'interrupted' ? 'interrupted' : 'failed';
-  const title = `${session.title || 'Session'} · ${statusLabel}`;
-  const preview = cfg.includePreview ? shortPreview(assistantMsg) : '';
-  const deepLink = `${PUBLIC_ORIGIN}/#s=${session.id}`;
-  const durationSec = assistantMsg.durationMs ? Math.round(assistantMsg.durationMs / 1000) : null;
-
-  try {
-    if (cfg.provider === 'ntfy') {
-      const endpoint = `${cfg.url.replace(/\/+$/, '')}/${encodeURIComponent(cfg.topic || 'elsewhere')}`;
-      const tags = phase === 'completed' ? 'white_check_mark' : phase === 'interrupted' ? 'warning' : 'rotating_light';
-      await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Title: title,
-          Tags: tags,
-          Priority: phase === 'failed' ? 'high' : 'default',
-          Click: deepLink,
-          'Content-Type': 'text/plain; charset=utf-8',
-        },
-        body: preview || `${session.cli || ''} ${session.model || ''}`.trim() || title,
-        signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-      });
-    } else {
-      await fetch(cfg.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          app: APP_NAME,
-          event: 'run_end',
-          status: statusLabel,
-          runPhase: phase,
-          sessionId: session.id,
-          sessionTitle: session.title,
-          cli: session.cli,
-          model: session.model,
-          durationSec,
-          preview: preview || undefined,
-          url: deepLink,
-          ts: Date.now(),
-        }),
-        signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-      });
-    }
-  } catch (err) {
-    console.error(`notify failed (${cfg.provider}): ${err?.name || err?.message || err}`);
-  }
-}
-
-async function sendTestNotification() {
-  const cfg = normalizeNotify(appSettings.notify);
-  if (!cfg.enabled || !cfg.url) throw new Error('notify not configured');
-  const title = `${APP_NAME} · test notification`;
-  const deepLink = `${PUBLIC_ORIGIN}/`;
-  if (cfg.provider === 'ntfy') {
-    const endpoint = `${cfg.url.replace(/\/+$/, '')}/${encodeURIComponent(cfg.topic || 'elsewhere')}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Title: title,
-        Tags: 'test_tube',
-        Priority: 'default',
-        Click: deepLink,
-        'Content-Type': 'text/plain; charset=utf-8',
-      },
-      body: 'If you can read this, notifications work.',
-      signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`ntfy returned HTTP ${res.status}`);
-  } else {
-    const res = await fetch(cfg.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ app: APP_NAME, event: 'test', status: 'test', url: deepLink, ts: Date.now() }),
-      signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`webhook returned HTTP ${res.status}`);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// ACP approval events (SSE + push notification)
-// ---------------------------------------------------------------------------
-async function notifyApproval(session, record) {
-  const cfg = normalizeNotify(appSettings.notify);
-  if (!cfg.enabled || !cfg.url) return;
-  if (deploying) return;
-  const deepLink = `${PUBLIC_ORIGIN}/#s=${session.id}`;
-  const title = `${session.title || 'Session'} · approval needed`;
-  const preview = cfg.includePreview ? record.preview || '' : '';
-  const bodyText = [record.title || record.kind || 'Tool request', preview.slice(0, 240)]
-    .filter(Boolean)
-    .join('\n');
-  try {
-    if (cfg.provider === 'ntfy') {
-      const endpoint = `${cfg.url.replace(/\/+$/, '')}/${encodeURIComponent(cfg.topic || 'elsewhere')}`;
-      await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Title: title,
-          Tags: 'lock',
-          Priority: 'high',
-          Click: deepLink,
-          'Content-Type': 'text/plain; charset=utf-8',
-        },
-        body: bodyText || title,
-        signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-      });
-    } else {
-      await fetch(cfg.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          app: APP_NAME,
-          event: 'approval_request',
-          status: 'pending',
-          sessionId: session.id,
-          sessionTitle: session.title,
-          approvalId: record.id,
-          toolTitle: record.title,
-          kind: record.kind,
-          preview: preview || undefined,
-          url: deepLink,
-          ts: Date.now(),
-        }),
-        signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-      });
-    }
-  } catch (err) {
-    console.error(`approval notify failed (${cfg.provider}): ${err?.name || err?.message || err}`);
-  }
-}
-
-function handleApprovalChange(kind, record) {
-  if (!record?.sessionId) return;
-  if (kind === 'created') {
-    emitSSE(record.sessionId, 'approval_request', { approval: record }, record.runId);
-    const session = sessions.get(record.sessionId);
-    if (session) void notifyApproval(session, record);
-    return;
-  }
-  if (kind === 'resolved') {
-    emitSSE(record.sessionId, 'approval_resolved', { approval: record }, record.runId);
-  }
-}
+const notifier = createNotifier({
+  appName: APP_NAME,
+  publicOrigin: PUBLIC_ORIGIN,
+  getSettings: () => appSettings,
+  getSchedules: () => schedules,
+  getSession: (sid) => sessions.get(sid),
+  emitSSE: (...args) => emitSSE(...args),
+  publicApproval,
+  timeoutMs: NOTIFY_TIMEOUT_MS,
+  minGapMs: NOTIFY_MIN_GAP_MS,
+});
+const maybeNotify = notifier.maybeNotify;
+const sendTestNotification = notifier.sendTestNotification;
+const handleApprovalChange = notifier.handleApprovalChange;
 
 // ---------------------------------------------------------------------------
 // Scheduler

@@ -4,7 +4,7 @@
  * current conversation's built-in Playwright browser with observationVersion,
  * tabId binding, preconditions, batch steps, and independent verification.
  */
-const base = process.env.WB_API_BASE || 'http://100.80.13.37:4020';
+const base = process.env.WB_API_BASE || 'http://127.0.0.1:4020';
 const runToken = process.env.WB_RUN_TOKEN || '';
 const sid = process.env.WB_SESSION_ID || '';
 

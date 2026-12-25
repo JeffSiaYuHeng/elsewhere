@@ -23,7 +23,7 @@ export function buildBrowserEnv(session, runToken) {
   return {
     WB_SESSION_ID: session.id,
     WB_RUN_TOKEN: runToken || '',
-    WB_API_BASE: `http://${process.env.HOST || '100.80.13.37'}:${process.env.PORT || 4020}`,
+    WB_API_BASE: `http://${process.env.HOST || '127.0.0.1'}:${process.env.PORT || 4020}`,
   };
 }
 

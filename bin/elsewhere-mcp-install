@@ -12,7 +12,7 @@ const HOME = os.homedir();
 const ROOT = path.resolve(__dirname, '..');
 const MCP_BIN = path.join(ROOT, 'bin', 'elsewhere-mcp');
 const SKILL_SRC = path.join(ROOT, 'skills', 'elsewhere', 'SKILL.md');
-const API_BASE = process.env.ELSEWHERE_API_BASE || 'http://100.80.13.37:4020';
+const API_BASE = process.env.ELSEWHERE_API_BASE || 'http://127.0.0.1:4020';
 
 function upsertJsonMcp(filePath) {
   let data = {};
