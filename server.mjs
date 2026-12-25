@@ -14,6 +14,9 @@ import { replayReset } from './server/events.mjs';
 import { buildMissionSnapshot } from './server/mission.mjs';
 import { ApprovalStore, formatApprovalPreview, DEFAULT_APPROVAL_TIMEOUT_MS } from './server/approvals.mjs';
 import { createWorktree, worktreeStatus, removeWorktree } from './server/worktree.mjs';
+import { maskSecret, writeJsonAtomic, readJsonArray, tokenEquals } from './server/json-store.mjs';
+import { runGit, safeRelPath, listGitChanges, fileDiff } from './server/git-review.mjs';
+import { createAuthGuard } from './server/auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
@@ -23,6 +26,7 @@ const PORT = Number(process.env.PORT || 4020);
 // Canonical HTTPS origin: tailscale serve (8445 → this server) terminates TLS.
 // Plain-HTTP requests get redirected here so the PWA keeps a secure context (mic, service worker).
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || 'https://jsyh.tail79d22c.ts.net:8445';
+const authGuard = createAuthGuard({ token: process.env.ELSEWHERE_TOKEN || '' });
 const HOME = os.homedir();
 const DATA_DIR = path.join(HOME, '.pi', 'pi-remote');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
@@ -192,16 +196,6 @@ function publicSettings() {
   };
 }
 
-function maskSecret(value) {
-  const v = String(value || '');
-  if (!v) return '';
-  try {
-    const u = new URL(v);
-    return `${u.protocol}//${u.host}/••••`;
-  } catch {
-    return v.length > 4 ? `••••${v.slice(-4)}` : '••••';
-  }
-}
 
 function publicNotify() {
   const n = normalizeNotify(appSettings.notify);
@@ -217,144 +211,9 @@ function publicNotify() {
   };
 }
 
-function writeJsonAtomic(file, value) {
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2), { mode: 0o600 });
-  fs.renameSync(`${file}.tmp`, file);
-}
-
-function readJsonArray(file) {
-  try {
-    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
-  }
-}
 
 if (!fs.existsSync(SETTINGS_FILE)) persistSettings();
 
-// ---------------------------------------------------------------------------
-// Git review helpers (argv-only execFile, no shell)
-// ---------------------------------------------------------------------------
-const GIT_DIFF_MAX_BYTES = 200 * 1024;
-
-function runGit(cwd, args) {
-  return new Promise((resolve, reject) => {
-    execFile(
-      'git',
-      ['-C', cwd, ...args],
-      { timeout: 15_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
-      (err, stdout, stderr) => {
-        if (err && typeof err.code === 'number' && err.code === 1 && stdout) {
-          resolve(stdout); // git diff exits 1 when differences exist
-          return;
-        }
-        if (err) {
-          reject(Object.assign(new Error(String(stderr || err.message).trim().split('\n')[0] || 'git failed'), {
-            gitCode: err.code,
-          }));
-          return;
-        }
-        resolve(stdout);
-      },
-    );
-  });
-}
-
-function safeRelPath(root, rel) {
-  if (typeof rel !== 'string' || !rel || rel.includes('\0')) return null;
-  const abs = path.resolve(root, rel);
-  const normalizedRoot = path.resolve(root);
-  if (abs !== normalizedRoot && !abs.startsWith(normalizedRoot + path.sep)) return null;
-  return abs;
-}
-
-async function listGitChanges(session) {
-  const cwd = session.cwd;
-  if (!fs.existsSync(cwd)) throw Object.assign(new Error('工作目录不存在'), { status: 400 });
-  let porcelain;
-  try {
-    porcelain = await runGit(cwd, ['status', '--porcelain=v1', '-z']);
-  } catch {
-    return { isGit: false, cwd, branch: null, files: [], stat: '', diff: '' };
-  }
-  const parts = porcelain.split('\0').filter(Boolean);
-  const files = [];
-  for (let i = 0; i < parts.length; i++) {
-    const entry = parts[i];
-    const xy = entry.slice(0, 2);
-    const filePath = entry.slice(3);
-    if (xy.includes('R') || xy.includes('C')) i++; // rename/copy carries the original path next
-    if (!filePath) continue;
-    files.push({ path: filePath, status: xy.trim(), untracked: xy === '??', additions: null, deletions: null });
-    if (files.length >= 200) break;
-  }
-  // Per-file added/deleted line counts for tracked changes.
-  try {
-    const numstat = await runGit(cwd, ['diff', '--numstat', 'HEAD']);
-    const map = new Map();
-    for (const line of numstat.split('\n')) {
-      const [add, del, ...rest] = line.split('\t');
-      if (!rest.length) continue;
-      map.set(rest.join('\t'), {
-        additions: add === '-' ? null : Number(add),
-        deletions: del === '-' ? null : Number(del),
-      });
-    }
-    for (const f of files) {
-      const hit = map.get(f.path);
-      if (hit) {
-        f.additions = hit.additions;
-        f.deletions = hit.deletions;
-      } else if (!f.untracked) {
-        f.additions = 0;
-        f.deletions = 0;
-      }
-    }
-  } catch {}
-  let stat = await runGit(cwd, ['diff', '--stat', 'HEAD']).catch(() => '');
-  let diff = await runGit(cwd, ['diff', '--no-color', 'HEAD']).catch(() => '');
-  if (Buffer.byteLength(stat) > GIT_DIFF_MAX_BYTES) stat = stat.slice(0, GIT_DIFF_MAX_BYTES);
-  if (Buffer.byteLength(diff) > GIT_DIFF_MAX_BYTES) diff = diff.slice(0, GIT_DIFF_MAX_BYTES);
-  const branch = await runGit(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']).then((x) => x.trim()).catch(() => null);
-  return { isGit: true, cwd, branch, files, stat, diff };
-}
-
-async function fileDiff(session, rel) {
-  const abs = safeRelPath(session.cwd, rel);
-  if (!abs) throw Object.assign(new Error('非法路径'), { status: 400 });
-  if (!fs.existsSync(session.cwd)) throw Object.assign(new Error('工作目录不存在'), { status: 400 });
-  // realpath containment: a symlink inside the repo must not escape the working directory.
-  try {
-    const realRoot = fs.realpathSync(session.cwd);
-    if (fs.existsSync(abs)) {
-      const realAbs = fs.realpathSync(abs);
-      if (realAbs !== realRoot && !realAbs.startsWith(realRoot + path.sep)) {
-        throw Object.assign(new Error('非法路径'), { status: 400 });
-      }
-    }
-  } catch (err) {
-    if (err.status) throw err;
-  }
-  let diff = '';
-  try {
-    diff = await runGit(session.cwd, ['diff', '--no-color', 'HEAD', '--', rel]);
-  } catch (err) {
-    throw Object.assign(new Error(err.message), { status: 400 });
-  }
-  if (!diff && fs.existsSync(abs)) {
-    // Untracked file preview (read-only; reverting untracked files is not offered).
-    try {
-      if (fs.statSync(abs).size > 1024 * 1024) {
-        return '（文件超过 1MB，已跳过内容预览）';
-      }
-      const body = fs.readFileSync(abs, 'utf8');
-      diff = `--- /dev/null\n+++ b/${rel}\n${body.split('\n').map((l) => `+${l}`).join('\n')}`;
-    } catch {}
-  }
-  if (Buffer.byteLength(diff) > GIT_DIFF_MAX_BYTES) diff = diff.slice(0, GIT_DIFF_MAX_BYTES);
-  return diff;
-}
 
 // ---------------------------------------------------------------------------
 // Notifier (run completion alerts; never allowed to break a run)
@@ -745,12 +604,6 @@ function publicSchedule(sg) {
   return { ...sg, nextRunAt: nextAt, cronValid: valid, nextRunAtIso: nextAt ? new Date(nextAt).toISOString() : null };
 }
 
-function tokenEquals(a, b) {
-  const ab = Buffer.from(String(a || ''));
-  const bb = Buffer.from(String(b || ''));
-  if (ab.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ab, bb);
-}
 
 async function triggerHook(req, hook, body) {
   const cap = appSettings.maxConcurrentRuns || 4;
@@ -2247,6 +2100,32 @@ const server = http.createServer(async (req, res) => {
   try {
     if (method === 'GET' && !pathname.startsWith('/api/')) {
       return serveStatic(res, pathname === '/' ? 'index.html' : pathname.slice(1));
+    }
+
+    if (method === 'GET' && pathname === '/api/auth/status') {
+      return sendJson(res, 200, {
+        authEnabled: authGuard.enabled,
+        authenticated: authGuard.isAuthorized(req, url),
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readBody(req).catch(() => ({}));
+      if (!authGuard.verifyToken(body?.token)) {
+        return sendJson(res, 401, { error: 'Invalid token' });
+      }
+      const isSecure = Boolean(req.socket.encrypted || forwardedProto === 'https');
+      res.setHeader('set-cookie', authGuard.buildAuthCookieHeader(isSecure));
+      return sendJson(res, 200, { ok: true, authEnabled: authGuard.enabled });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      res.setHeader('set-cookie', authGuard.buildClearCookieHeader());
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (authGuard.enabled && !authGuard.isExempt(pathname) && !authGuard.isAuthorized(req, url)) {
+      return sendJson(res, 401, { error: 'Authentication required (provide Authorization: Bearer <ELSEWHERE_TOKEN>)' });
     }
 
     if (method === 'GET' && pathname.startsWith('/api/uploads/')) {
