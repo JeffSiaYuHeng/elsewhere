@@ -18,6 +18,7 @@ import { maskSecret, writeJsonAtomic, readJsonArray, tokenEquals } from './serve
 import { runGit, safeRelPath, listGitChanges, fileDiff } from './server/git-review.mjs';
 import { createAuthGuard } from './server/auth.mjs';
 import { createMcpHandler } from './server/mcp.mjs';
+import { DEFAULT_TITLE_MODEL, normalizeTitleModel, generateSessionTitle, generateRunSummary } from './server/llm-helper.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
@@ -45,7 +46,6 @@ const NOTIFY_MIN_GAP_MS = 10_000;
 const MAX_EVENT_LOG = 2000;
 const MAX_EVENT_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_MSG_LOGS = 200;
-const DEFAULT_TITLE_MODEL = 'gemini-flash-lite-latest';
 const PERMISSION_MODES = new Set(['ask', 'auto', 'full']);
 
 function normalizePermissionMode(value, fallback = 'ask') {
@@ -143,10 +143,7 @@ function loadSettings() {
     autoResume: stored.autoResume !== false,
     autoTitle: stored.autoTitle !== false,
     runSummary: stored.runSummary !== false,
-    titleModel:
-      typeof stored.titleModel === 'string' && stored.titleModel.trim()
-        ? stored.titleModel.trim()
-        : DEFAULT_TITLE_MODEL,
+    titleModel: normalizeTitleModel(stored.titleModel),
     queueMode: stored.queueMode === 'interrupt' ? 'interrupt' : 'queue',
     theme: ['light', 'dark', 'system'].includes(stored.theme) ? stored.theme : 'dark',
     detailLevel: ['compact', 'standard', 'detailed'].includes(stored.detailLevel)
@@ -771,7 +768,17 @@ const browserManager = new BrowserManager({
       emitSSE(sessionId, eventName, data);
     }
   },
+  isSessionBusy(browserKey, boundIds) {
+    if (activeRuns.has(browserKey)) return true;
+    if (boundIds) {
+      for (const sid of boundIds) {
+        if (activeRuns.has(sid)) return true;
+      }
+    }
+    return false;
+  },
 });
+browserManager.startIdleReaper();
 
 function getEventStore(sessionId) {
   let st = sessionEvents.get(sessionId);
@@ -1838,33 +1845,14 @@ async function maybeGenerateTitle(session) {
     .map((b) => b.text)
     .join('\n')
     .slice(0, 800);
-  const instruction = `You write short chat titles. Given the exchange below, reply with ONLY a concise title in the language of the user (2-6 words, or 4-12 Chinese characters). No quotes, no trailing punctuation, no explanation.\n\nUser: ${userText}\n\nAssistant: ${assistantText}`;
-
   try {
-    const upstream = await fetch(`${stt.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${stt.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: appSettings.titleModel || DEFAULT_TITLE_MODEL,
-        messages: [{ role: 'user', content: instruction }],
-        max_tokens: 48,
-        temperature: 0.3,
-      }),
-      signal: AbortSignal.timeout(20_000),
+    const { title } = await generateSessionTitle({
+      baseUrl: stt.baseUrl,
+      apiKey: stt.apiKey,
+      model: appSettings.titleModel || DEFAULT_TITLE_MODEL,
+      userText,
+      assistantText,
     });
-    if (!upstream.ok) throw new Error(`HTTP ${upstream.status}`);
-    const data = await upstream.json();
-    let title = String(data?.choices?.[0]?.message?.content || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^["'“”「」『』]+|["'“”「」『』]+$/g, '')
-      .replace(/[。.!！?？:：;；]+$/g, '')
-      .trim();
-    if (!title) throw new Error('empty title');
-    if (title.length > 48) title = title.slice(0, 48).trim();
     session.title = title;
     session.titleGenerated = true;
     session.updatedAt = Date.now();
@@ -1897,28 +1885,13 @@ async function maybeGenerateSummary(session, assistantMsg) {
     }
   }
   if (!lines.length) return;
-  const instruction = `Summarize what changed in the last turn in 1-2 short sentences. Mention files/tools only if evident. Reply in the language the user is using. No markdown, no quotes, no preamble.
-
-${lines.join('\n').slice(0, 4000)}`;
   try {
-    const upstream = await fetch(`${stt.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${stt.apiKey}` },
-      body: JSON.stringify({
-        model: appSettings.titleModel || DEFAULT_TITLE_MODEL,
-        messages: [{ role: 'user', content: instruction }],
-        max_tokens: 120,
-        temperature: 0.2,
-      }),
-      signal: AbortSignal.timeout(20_000),
+    const { summary: text } = await generateRunSummary({
+      baseUrl: stt.baseUrl,
+      apiKey: stt.apiKey,
+      model: appSettings.titleModel || DEFAULT_TITLE_MODEL,
+      transcriptLines: lines,
     });
-    if (!upstream.ok) throw new Error(`HTTP ${upstream.status}`);
-    const data = await upstream.json();
-    const text = String(data?.choices?.[0]?.message?.content || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 280);
-    if (!text) throw new Error('empty summary');
     session.runSummary = { text, ts: Date.now(), runId: assistantMsg.runId || null, msgId: assistantMsg.id };
     session.updatedAt = Date.now();
     scheduleSave();
@@ -2557,6 +2530,7 @@ const server = http.createServer(async (req, res) => {
         pid: process.pid,
         rssBytes: process.memoryUsage().rss,
         sessions: sessions.size,
+        browser: browserManager.getStats(),
         activeRuns: Array.from(activeRuns.entries()).map(([sessionId, r]) => ({ sessionId, runId: r.runId })),
         maxConcurrentRuns: appSettings.maxConcurrentRuns,
         disk,

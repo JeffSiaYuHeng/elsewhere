@@ -79,12 +79,77 @@ function diffSnapshots(before, after) {
 }
 
 export class BrowserManager {
-  constructor({ onEvent }) {
+  constructor({ onEvent, idleTimeoutMs, reapIntervalMs, isSessionBusy } = {}) {
     this.onEvent = onEvent || (() => {});
     this.browser = null;
     this.launching = null;
     this.sessions = new Map(); // browserKey -> SessionBrowserState
     this.keyToSessionIds = new Map(); // browserKey -> Set<sessionId>
+    this.idleTimeoutMs = Number.isFinite(idleTimeoutMs)
+      ? idleTimeoutMs
+      : (Number(process.env.ELSEWHERE_BROWSER_IDLE_MS) || 15 * 60 * 1000);
+    this.reapIntervalMs = Number.isFinite(reapIntervalMs) ? reapIntervalMs : 60 * 1000;
+    this.isSessionBusy = typeof isSessionBusy === 'function' ? isSessionBusy : () => false;
+    this.reaperTimer = null;
+    this.reapedCount = 0;
+  }
+
+  touch(st) {
+    if (st) st.lastActivityAt = Date.now();
+  }
+
+  startIdleReaper() {
+    if (this.reaperTimer || this.idleTimeoutMs <= 0) return;
+    this.reaperTimer = setInterval(() => {
+      void this.reapIdleSessions();
+    }, this.reapIntervalMs);
+    if (typeof this.reaperTimer.unref === 'function') this.reaperTimer.unref();
+  }
+
+  stopIdleReaper() {
+    if (this.reaperTimer) {
+      clearInterval(this.reaperTimer);
+      this.reaperTimer = null;
+    }
+  }
+
+  getStats() {
+    return {
+      activeContexts: this.sessions.size,
+      browserConnected: Boolean(this.browser && this.browser.isConnected?.()),
+      reapedCount: this.reapedCount,
+      idleTimeoutMs: this.idleTimeoutMs,
+    };
+  }
+
+  async reapIdleSessions(now = Date.now()) {
+    if (this.idleTimeoutMs <= 0) return [];
+    const reaped = [];
+    for (const [key, st] of Array.from(this.sessions.entries())) {
+      if (!st || st.closed) continue;
+      if (st.takeover?.active) continue;
+      if (st.status === 'operating' || st.inFlightStepId) continue;
+      if (this.isSessionBusy(key, this.keyToSessionIds.get(key))) continue;
+      const idleMs = now - (st.lastActivityAt || 0);
+      if (idleMs < this.idleTimeoutMs) continue;
+
+      st.closed = true;
+      try { await this.stopScreencast(st); } catch {}
+      try { await st.context?.close?.(); } catch {}
+      this.sessions.delete(key);
+      this.emitToBound(key, 'browser_closed', { reason: 'idle_timeout', idleMs });
+      this.keyToSessionIds.delete(key);
+      this.reapedCount += 1;
+      reaped.push(key);
+    }
+
+    // Release Chromium process completely when no contexts remain (0 MB idle footprint)
+    if (reaped.length > 0 && this.sessions.size === 0 && this.browser) {
+      const b = this.browser;
+      this.browser = null;
+      try { await b.close(); } catch {}
+    }
+    return reaped;
   }
 
   bindSession(sessionId, browserKey) {
@@ -134,7 +199,7 @@ export class BrowserManager {
   async ensureSession(sessionId, browserKey) {
     const key = this.bindSession(sessionId, browserKey);
     const existing = this.sessions.get(key);
-    if (existing && !existing.closed) return existing;
+    if (existing && !existing.closed) { this.touch(existing); return existing; }
 
     const browser = await this.ensureBrowser();
     const context = await browser.newContext({
@@ -171,6 +236,7 @@ export class BrowserManager {
       lastCheckpoint: null,
       actions: [],
       verifications: [],
+      lastActivityAt: Date.now(),
       closed: false,
     };
 
