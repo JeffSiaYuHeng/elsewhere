@@ -31,15 +31,15 @@ function DelayedWaitingHint({ text, startedAt }: { text: string; startedAt: numb
   if (!visible) return <div className="h-7" aria-hidden="true" />;
 
   return (
-    <div className="inline-flex items-center gap-2 self-start py-1 text-[13px] text-zinc-400">
+    <div className="msg-enter inline-flex items-center gap-2.5 self-start rounded-full border border-white/[0.08] bg-[#0c0c0c] px-3 py-1.5 text-[12.5px] text-zinc-300">
       <span className="inline-flex items-center gap-1" aria-hidden="true">
-        <span className="wait-dot h-1.5 w-1.5 rounded-full bg-zinc-300" />
-        <span className="wait-dot h-1.5 w-1.5 rounded-full bg-zinc-300" />
-        <span className="wait-dot h-1.5 w-1.5 rounded-full bg-zinc-300" />
+        <span className="wait-dot h-1.5 w-1.5 rounded-full bg-zinc-200" />
+        <span className="wait-dot h-1.5 w-1.5 rounded-full bg-zinc-200" />
+        <span className="wait-dot h-1.5 w-1.5 rounded-full bg-zinc-200" />
       </span>
       <span>{text}</span>
       {elapsed >= 1.0 && (
-        <span className="text-[11.5px] tabular-nums text-zinc-500">{elapsed.toFixed(1)}s</span>
+        <span className="font-mono text-[11px] tabular-nums text-zinc-500">{elapsed.toFixed(1)}s</span>
       )}
     </div>
   );
@@ -53,19 +53,19 @@ function HistorySkeleton() {
       aria-label="Loading conversation history"
     >
       <div className="flex justify-end">
-        <div className="h-10 w-48 animate-pulse rounded-2xl bg-zinc-900" />
+        <div className="skeleton-shimmer h-10 w-48 rounded-[14px]" />
       </div>
       <div className="flex flex-col gap-2.5">
-        <div className="h-4 w-5/6 animate-pulse rounded bg-zinc-900" />
-        <div className="h-4 w-3/4 animate-pulse rounded bg-zinc-900" />
-        <div className="h-4 w-1/2 animate-pulse rounded bg-zinc-900" />
+        <div className="skeleton-shimmer h-3.5 w-5/6 rounded-[6px]" />
+        <div className="skeleton-shimmer h-3.5 w-3/4 rounded-[6px]" />
+        <div className="skeleton-shimmer h-3.5 w-1/2 rounded-[6px]" />
       </div>
       <div className="flex justify-end">
-        <div className="h-10 w-60 animate-pulse rounded-2xl bg-zinc-900" />
+        <div className="skeleton-shimmer h-10 w-60 rounded-[14px]" />
       </div>
       <div className="flex flex-col gap-2.5">
-        <div className="h-4 w-4/5 animate-pulse rounded bg-zinc-900" />
-        <div className="h-4 w-2/3 animate-pulse rounded bg-zinc-900" />
+        <div className="skeleton-shimmer h-3.5 w-4/5 rounded-[6px]" />
+        <div className="skeleton-shimmer h-3.5 w-2/3 rounded-[6px]" />
       </div>
     </div>
   );

@@ -116,6 +116,45 @@ export function Composer({
   const [transcribing, setTranscribing] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
   const discardRecordingRef = useRef(false);
+  const [voiceLevels, setVoiceLevels] = useState<number[]>([0.28, 0.45, 0.35, 0.5, 0.25]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const stopAudioMeter = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try { void audioCtxRef.current.close(); } catch {}
+      audioCtxRef.current = null;
+    }
+  };
+
+  const startAudioMeter = (stream: MediaStream) => {
+    try {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const sample = () => {
+        analyser.getByteFrequencyData(bins);
+        const picks = [2, 5, 9, 13, 18].map((idx) => {
+          const v = (bins[idx] || 0) / 255;
+          return Math.max(0.22, Math.min(1, 0.22 + v * 1.15));
+        });
+        setVoiceLevels(picks);
+        rafRef.current = requestAnimationFrame(sample);
+      };
+      rafRef.current = requestAnimationFrame(sample);
+    } catch {}
+  };
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -239,6 +278,7 @@ export function Composer({
         if (e.data.size) chunksRef.current.push(e.data);
       };
       recorder.onstop = async () => {
+        stopAudioMeter();
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
         setRecording(false);
@@ -283,6 +323,7 @@ export function Composer({
       recorder.start();
       recorderRef.current = recorder;
       streamRef.current = stream;
+      startAudioMeter(stream);
       setRecording(true);
     } catch {
       onToast(tr('无法访问麦克风，请检查浏览器权限', 'Cannot access the microphone; check browser permissions'));
@@ -411,52 +452,60 @@ export function Composer({
             }}
           />
 
-          {(recording || transcribing) && (
-        <div className="sheet-enter mb-2 flex items-center justify-between gap-3 rounded-[14px] border border-white/12 bg-[#0c0c0c]/95 px-3.5 py-2.5 shadow-[0_12px_32px_-10px_rgba(0,0,0,0.75)]">
-          {recording ? (
-            <>
-              <div className="flex items-center gap-2.5">
-                <span className="record-pulse h-2.5 w-2.5 rounded-full bg-red-500" />
-                <div className="flex h-5 items-center gap-1" aria-hidden="true">
-                  <span className="voice-bar h-3.5 w-[3px] rounded-full bg-red-400" />
-                  <span className="voice-bar h-5 w-[3px] rounded-full bg-red-400" />
-                  <span className="voice-bar h-4 w-[3px] rounded-full bg-red-400" />
-                  <span className="voice-bar h-5 w-[3px] rounded-full bg-red-400" />
-                  <span className="voice-bar h-3 w-[3px] rounded-full bg-red-400" />
+          <div className="smooth-collapse" data-open={recording || transcribing ? 'true' : 'false'}>
+        <div className="smooth-collapse-inner">
+          <div className="mb-2 flex items-center justify-between gap-3 rounded-[14px] border border-white/12 bg-[#0c0c0c]/95 px-3.5 py-2.5 shadow-[0_12px_32px_-10px_rgba(0,0,0,0.75)]">
+            {recording ? (
+              <>
+                <div className="flex items-center gap-2.5">
+                  <span className="record-pulse h-2.5 w-2.5 rounded-full bg-red-500" />
+                  <div className="flex h-5 items-center gap-[3px]" aria-hidden="true">
+                    {voiceLevels.map((lvl, idx) => (
+                      <span
+                        key={idx}
+                        style={{ transform: `scaleY(${lvl.toFixed(2)})` }}
+                        className="h-5 w-[3px] origin-center rounded-full bg-red-400 transition-transform duration-75 ease-out"
+                      />
+                    ))}
+                  </div>
+                  <span className="font-mono text-[12.5px] tabular-nums text-red-200">
+                    {String(Math.floor(recordSec / 60)).padStart(2, '0')}:{String(recordSec % 60).padStart(2, '0')}
+                  </span>
+                  <span className="text-[12px] text-zinc-400">
+                    {tr('正在录音…', 'Recording…')}
+                  </span>
                 </div>
-                <span className="font-mono text-[12.5px] tabular-nums text-red-200">
-                  {String(Math.floor(recordSec / 60)).padStart(2, '0')}:{String(recordSec % 60).padStart(2, '0')}
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={cancelRecording}
+                    className="rounded-[8px] border border-white/12 px-2.5 py-1 text-[12px] text-zinc-300 transition hover:bg-white/10"
+                  >
+                    {tr('取消', 'Cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopRecording}
+                    className="rounded-[8px] bg-red-500 px-2.5 py-1 text-[12px] font-medium text-white transition hover:bg-red-400"
+                  >
+                    {tr('完成转写', 'Transcribe')}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex w-full items-center gap-2.5 text-[12.5px] text-zinc-200">
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="wait-dot h-1.5 w-1.5 rounded-full bg-sky-300" />
+                  <span className="wait-dot h-1.5 w-1.5 rounded-full bg-sky-300" />
+                  <span className="wait-dot h-1.5 w-1.5 rounded-full bg-sky-300" />
                 </span>
-                <span className="text-[12px] text-zinc-400">
-                  {tr('正在录音…', 'Recording…')}
-                </span>
+                <span>{tr('正在通过语音模型转写…', 'Transcribing voice…')}</span>
+                <div className="skeleton-shimmer ml-auto h-2 w-24 rounded-full" />
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={cancelRecording}
-                  className="rounded-lg border border-white/12 px-2.5 py-1 text-[12px] text-zinc-300 transition hover:bg-white/10"
-                >
-                  {tr('取消', 'Cancel')}
-                </button>
-                <button
-                  type="button"
-                  onClick={stopRecording}
-                  className="rounded-lg bg-red-500 px-2.5 py-1 text-[12px] font-medium text-white transition hover:bg-red-400"
-                >
-                  {tr('完成转写', 'Transcribe')}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="flex w-full items-center gap-2.5 text-[12.5px] text-sky-200">
-              <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
-              <span>{tr('正在通过语音模型转写…', 'Transcribing voice…')}</span>
-              <div className="skeleton-shimmer ml-auto h-2 w-24 rounded-full" />
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      )}
+      </div>
 
       {images.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -664,7 +713,7 @@ export function Composer({
                 type="button"
                 onClick={onAbort}
                 aria-label="Stop generation"
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-500 text-white transition active:scale-95"
+                className="record-pulse grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-500 text-white transition-colors duration-150 hover:bg-red-400"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
               </button>
@@ -673,14 +722,20 @@ export function Composer({
                 type="button"
                 disabled={!canSend}
                 onClick={onSend}
-                aria-label="Send message"
-                className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-95 ${
-                  canSend
-                    ? 'bg-[#f2f2f2] text-black'
-                    : 'cursor-default bg-[#26282f] text-zinc-500'
+                aria-label={submitting ? 'Sending message' : 'Send message'}
+                className={`grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors duration-200 ${
+                  submitting
+                    ? 'bg-white/20 text-white'
+                    : canSend
+                      ? 'bg-[#f5f5f5] text-black hover:bg-white'
+                      : 'cursor-default bg-[#1c1c1f] text-zinc-500'
                 }`}
               >
-                <Sparkle className="h-[18px] w-[18px]" />
+                {submitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkle className="h-[18px] w-[18px]" />
+                )}
               </button>
             )}
           </div>
