@@ -6,6 +6,7 @@ import { MarkdownView } from './MarkdownView';
 import { ThinkingBlock } from './ThinkingBlock';
 import { ToolCallCard } from './ToolCallCard';
 import { ErrorCard } from './ErrorCard';
+import { WorktreeBar } from './WorktreeBar';
 import { tr } from '../i18n';
 
 /**
@@ -140,6 +141,7 @@ export function ChatView({
   onRetry,
   onRewind,
   onResume,
+  onSessionRefresh,
   focusMsgId,
   forceScrollSignal,
   detailLevel = 'standard',
@@ -159,6 +161,7 @@ export function ChatView({
   onRetry: (assistantMsgId: string) => void;
   onRewind: (userMsgId: string) => void;
   onResume: () => void;
+  onSessionRefresh?: () => void;
   focusMsgId?: string | null;
   forceScrollSignal: number;
 }) {
@@ -288,6 +291,7 @@ export function ChatView({
 
   return (
     <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <WorktreeBar session={session} streaming={streaming} onSessionRefresh={onSessionRefresh} />
       <main
         ref={scrollRef}
         onScroll={onScroll}

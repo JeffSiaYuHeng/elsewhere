@@ -188,6 +188,16 @@ export interface MissionSchedule {
   lastSessionId: string | null;
 }
 
+export interface ExternalAgentState {
+  id: string;
+  agent: string;
+  state: "working" | "blocked" | "waiting_approval" | "idle" | string;
+  title?: string;
+  cwd?: string;
+  detail?: string;
+  updatedAt: number;
+}
+
 export interface MissionControlData {
   now: number;
   stats: {
@@ -205,6 +215,7 @@ export interface MissionControlData {
   failures: MissionFailure[];
   schedules: MissionSchedule[];
   approvals: ApprovalRequest[];
+  externalAgents?: ExternalAgentState[];
   health: {
     uptimeSec: number;
     rssBytes: number;

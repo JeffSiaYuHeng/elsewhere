@@ -2115,6 +2115,10 @@ export default function App() {
           onRetry={handleRetry}
           onRewind={openRewind}
           onResume={handleResume}
+          onSessionRefresh={() => {
+            void refreshSessions();
+            if (selectedId) void selectSession(selectedId, { forceReload: true });
+          }}
           focusMsgId={focusMsgId}
           forceScrollSignal={forceScrollSignal}
           detailLevel={settings?.detailLevel || 'standard'}

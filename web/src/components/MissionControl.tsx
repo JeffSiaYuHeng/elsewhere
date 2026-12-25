@@ -11,6 +11,7 @@ import {
   ListOrdered,
   RefreshCw,
   ShieldAlert,
+  Terminal,
   X,
 } from 'lucide-react';
 import type { MissionControlData, MissionRun, RunPhase } from '../types';
@@ -176,6 +177,7 @@ export function MissionControl({
   const failures = data?.failures || [];
   const schedules = data?.schedules || [];
   const approvals = data?.approvals || [];
+  const externalAgents = data?.externalAgents || [];
   const health = data?.health;
 
   const decide = async (approvalId: string, decision: 'approve' | 'reject') => {
@@ -373,6 +375,65 @@ export function MissionControl({
                   </div>
                 </button>
               ))
+            )}
+          </Section>
+
+          <Section
+            icon={<Terminal className="h-3.5 w-3.5" />}
+            title={tr('外部终端 Agent', 'External Terminal Agents')}
+            count={externalAgents.length}
+          >
+            {externalAgents.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/[0.08] px-3 py-2.5 text-[12px] text-zinc-500">
+                <div>{tr('暂无外部 CLI / IDE Agent 上报状态', 'No external CLI / IDE agents reporting')}</div>
+                <div className="mt-1 font-mono text-[11px] text-zinc-600">
+                  bin/elsewhere-hook working &quot;task&quot;
+                </div>
+              </div>
+            ) : (
+              externalAgents.map((ag) => {
+                const st = ag.state || 'idle';
+                const dotCls =
+                  st === 'blocked' || st === 'waiting_approval'
+                    ? 'bg-red-400'
+                    : st === 'working'
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400';
+                const badgeCls =
+                  st === 'blocked' || st === 'waiting_approval'
+                    ? 'bg-red-400/15 text-red-300'
+                    : st === 'working'
+                      ? 'bg-amber-400/15 text-amber-200'
+                      : 'bg-emerald-400/15 text-emerald-300';
+                return (
+                  <div
+                    key={ag.id}
+                    className="taste-row rounded-xl border border-white/[0.08] bg-[#0c0c0c] px-3 py-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${dotCls} ${st === 'working' ? 'active-beacon' : ''}`}
+                      />
+                      <span className="shrink-0 rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-300">
+                        {ag.agent}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-100">
+                        {ag.title || ag.id}
+                      </span>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] ${badgeCls}`}>
+                        {st}
+                      </span>
+                    </div>
+                    {ag.detail && (
+                      <div className="mt-1 truncate text-[12px] text-zinc-400">{ag.detail}</div>
+                    )}
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+                      <span className="truncate font-mono">{shortPath(ag.cwd, homeDir)}</span>
+                      <span className="shrink-0 tabular-nums">{relTime(ag.updatedAt)}</span>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </Section>
 

@@ -2311,6 +2311,7 @@ const server = http.createServer(async (req, res) => {
       });
       return sendJson(res, 200, {
         ...snapshot,
+        externalAgents: agentHooks.list(),
         health: {
           uptimeSec: Math.round(process.uptime()),
           rssBytes: process.memoryUsage().rss,
