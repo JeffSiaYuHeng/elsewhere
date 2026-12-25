@@ -25,6 +25,8 @@ import { createV2RouteHandler } from './server/routes/v2-routes.mjs';
 import { DEFAULT_STT_MODEL, transcribeAudio } from './server/services/stt.mjs';
 import { createSettingsStore, normalizeNotify } from './server/services/settings-store.mjs';
 import { createNotifier } from './server/services/notifier.mjs';
+import { createSSEHub } from './server/services/sse-hub.mjs';
+import { createWebPushService } from './server/services/web-push.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
@@ -100,7 +102,13 @@ const persistSettings = settingsStore.persist;
 const publicSettings = settingsStore.publicSettings;
 const publicNotify = settingsStore.publicNotify;
 
+const webPush = createWebPushService({
+  storeFile: path.join(DATA_DIR, 'web-push.json'),
+  appName: APP_NAME,
+});
+
 const notifier = createNotifier({
+  webPush,
   appName: APP_NAME,
   publicOrigin: PUBLIC_ORIGIN,
   getSettings: () => appSettings,
@@ -451,21 +459,17 @@ let deploying = false;
 const sessions = new Map();
 const activeRuns = new Map(); // sessionId -> runState
 const runTokens = new Map(); // runToken -> { sessionId, browserKey, runId }
-const streamClients = new Map(); // sessionId -> Set<res>
-const sessionEvents = new Map(); // sessionId -> { seq: number, log: Array }
-
-function emitEphemeralSSE(sessionId, eventName, data) {
-  const clients = streamClients.get(sessionId);
-  if (!clients || clients.size === 0) return;
-  const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) {
-    try {
-      res.write(frame);
-    } catch {
-      clients.delete(res);
-    }
-  }
-}
+const sseHub = createSSEHub({
+  maxEventLog: MAX_EVENT_LOG,
+  maxEventLogBytes: MAX_EVENT_LOG_BYTES,
+  appendJournal: (sid, ev, payload) => appendJournal(sid, ev, payload),
+  replayReset,
+});
+const streamClients = sseHub.streamClients;
+const sessionEvents = sseHub.sessionEvents;
+const getEventStore = sseHub.getEventStore;
+const emitEphemeralSSE = sseHub.emitEphemeralSSE;
+const emitSSE = sseHub.emitSSE;
 
 const browserManager = new BrowserManager({
   onEvent(sessionId, eventName, data) {
@@ -486,15 +490,6 @@ const browserManager = new BrowserManager({
   },
 });
 browserManager.startIdleReaper();
-
-function getEventStore(sessionId) {
-  let st = sessionEvents.get(sessionId);
-  if (!st) {
-    st = { seq: 0, log: [], bytes: 0 };
-    sessionEvents.set(sessionId, st);
-  }
-  return st;
-}
 
 // ---------------------------------------------------------------------------
 // Durable session journal (append-only, survives crashes / restarts)
@@ -720,34 +715,6 @@ function recoverInterruptedRuns() {
 }
 
 recoverInterruptedRuns();
-
-function emitSSE(sessionId, eventName, data, runId = null, opts = null) {
-  const store = getEventStore(sessionId);
-  const seq = ++store.seq;
-  const payloadObj = { ...data, seq, runId: runId || data?.runId || null };
-  const entrySize = JSON.stringify(payloadObj).length + 64;
-  store.log.push({ id: seq, event: eventName, data: payloadObj, ts: Date.now(), size: entrySize });
-  store.bytes = (store.bytes || 0) + entrySize;
-  while (store.log.length > MAX_EVENT_LOG || (store.bytes > MAX_EVENT_LOG_BYTES && store.log.length > 50)) {
-    const dropped = store.log.shift();
-    store.bytes -= dropped?.size || 0;
-  }
-  // A deploy kill must not journal run_end: boot recovery relies on the open
-  // run_start entry to resume the interrupted run exactly once.
-  if (!opts?.skipJournal) appendJournal(sessionId, eventName, payloadObj);
-
-  const clients = streamClients.get(sessionId);
-  if (!clients || clients.size === 0) return seq;
-  const frame = `id: ${seq}\nevent: ${eventName}\ndata: ${JSON.stringify(payloadObj)}\n\n`;
-  for (const res of clients) {
-    try {
-      res.write(frame);
-    } catch {
-      clients.delete(res);
-    }
-  }
-  return seq;
-}
 
 function createSession({ id: presetId, title, cwd, cli, model, thinking, permissionMode, branchedFrom, browserKey, messages, pendingContextTranscript, pinned, unread, archived, workspaceRoot, worktree } = {}) {
   const id = presetId || crypto.randomUUID();
@@ -3055,75 +3022,7 @@ const server = http.createServer(async (req, res) => {
       if (action === 'stream' && method === 'GET') {
         const sinceParam = url.searchParams.get('since') || req.headers['last-event-id'] || '0';
         const since = Math.max(0, Number(sinceParam) || 0);
-        const store = getEventStore(id);
-        const active = activeRuns.get(id);
-
-        try {
-          req.socket?.setKeepAlive?.(true, 10_000);
-          req.socket?.setNoDelay?.(true);
-        } catch {}
-
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache, no-transform',
-          Connection: 'keep-alive',
-          'X-Accel-Buffering': 'no',
-        });
-        res.flushHeaders?.();
-        res.write('retry: 2000\n\n');
-
-        res.write(
-          `event: connected\ndata: ${JSON.stringify({
-            sessionId: id,
-            running: Boolean(active),
-            activeRunId: active?.runId || null,
-            runPhase: active?.assistantMsg?.runPhase || null,
-            latestSeq: store.seq,
-            oldestSeq: store.log[0]?.id || 0,
-            reset: replayReset(since, store.log, store.seq),
-            providerSessionId: session.adapterState?.providerSessionId || null,
-          })}\n\n`,
-        );
-
-        // Replay missed events in order so browser reconnect/refresh never misses or duplicates output
-        if (since > 0 && store.log.length > 0) {
-          for (const entry of store.log) {
-            if (entry.id > since) {
-              res.write(`id: ${entry.id}\nevent: ${entry.event}\ndata: ${JSON.stringify(entry.data)}\n\n`);
-            }
-          }
-        }
-
-        if (!streamClients.has(id)) streamClients.set(id, new Set());
-        streamClients.get(id).add(res);
-
-        // Named heartbeat every 15s so mobile Safari/Chrome EventSource can detect
-        // silent half-open (zombie) TCP sockets after lock-screen or 4G/Wi-Fi handoff.
-        const hb = setInterval(() => {
-          if (res.writableEnded || res.destroyed) {
-            clearInterval(hb);
-            streamClients.get(id)?.delete(res);
-            return;
-          }
-          try {
-            const cur = getEventStore(id);
-            res.write(
-              `event: heartbeat\ndata: ${JSON.stringify({
-                ts: Date.now(),
-                seq: cur.seq,
-                running: activeRuns.has(id),
-              })}\n\n`,
-            );
-          } catch {
-            clearInterval(hb);
-            streamClients.get(id)?.delete(res);
-          }
-        }, 15_000);
-
-        req.on('close', () => {
-          clearInterval(hb);
-          streamClients.get(id)?.delete(res);
-        });
+        sseHub.handleStreamRequest({ req, res, sessionId: id, session, since, activeRuns });
         return;
       }
 

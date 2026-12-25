@@ -8,6 +8,7 @@ export function createNotifier({
   getSession,
   emitSSE,
   publicApproval,
+  webPush = null,
   timeoutMs = 5000,
   minGapMs = 10_000,
 }) {
@@ -35,9 +36,21 @@ export function createNotifier({
 
   async function maybeNotify(session, assistantMsg, runId) {
     const cfg = normalizeNotify(getSettings().notify);
-    if (!cfg.enabled || !cfg.url) return;
     const phase = assistantMsg.runPhase;
     const eventName = notifyStatusEvent(phase);
+    if (eventName && webPush && !notifySeen.has('wp:' + runId)) {
+      notifySeen.add('wp:' + runId);
+      if (notifySeen.size > 500) notifySeen.clear();
+      const statusLabel = phase === 'failed' ? '执行失败' : phase === 'interrupted' ? '已中断' : '已完成';
+      const preview = shortPreview(assistantMsg);
+      void webPush.sendToAll({
+        title: `${session.title || 'Session'} · ${statusLabel}`,
+        body: preview || statusLabel,
+        url: `/#s=${session.id}`,
+        tag: `run-${session.id}`,
+      });
+    }
+    if (!cfg.enabled || !cfg.url) return;
     if (!eventName) return;
     if (!cfg.events[eventName]) return;
     if (session.scheduleId) {
@@ -142,6 +155,17 @@ export function createNotifier({
 
   async function notifyApproval(session, record) {
     const cfg = normalizeNotify(getSettings().notify);
+    if (webPush) {
+      const wpBody = [record.title || record.kind || '需要审批', (record.preview || '').slice(0, 180)]
+        .filter(Boolean)
+        .join(' — ');
+      void webPush.sendToAll({
+        title: `${session.title || 'Session'} · 需要审批`,
+        body: wpBody,
+        url: `/#s=${session.id}`,
+        tag: `approval-${record.id}`,
+      });
+    }
     if (!cfg.enabled || !cfg.url) return;
     const title = `${session.title || 'Session'} · approval needed`;
     const deepLink = `${publicOrigin}/#s=${session.id}`;

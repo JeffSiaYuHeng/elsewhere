@@ -284,6 +284,33 @@ export function createV2RouteHandler({
       }
     }
 
+    // 6. Native PWA Web Push (VAPID)
+    if (webPush && method === 'GET' && pathname === '/api/push/vapid-public-key') {
+      sendJson(res, 200, webPush.getStatus());
+      return true;
+    }
+    if (webPush && method === 'POST' && pathname === '/api/push/subscribe') {
+      const body = await readBody(req).catch(() => ({}));
+      try {
+        const status = webPush.subscribe(body.subscription || body, req.headers['user-agent'] || '');
+        sendJson(res, 200, { ok: true, ...status });
+      } catch (err) {
+        sendJson(res, 400, { error: err.message });
+      }
+      return true;
+    }
+    if (webPush && method === 'POST' && pathname === '/api/push/unsubscribe') {
+      const body = await readBody(req).catch(() => ({}));
+      const status = webPush.unsubscribe(body.endpoint || body.subscription?.endpoint || '');
+      sendJson(res, 200, { ok: true, ...status });
+      return true;
+    }
+    if (webPush && method === 'POST' && pathname === '/api/push/test') {
+      const result = await webPush.sendTest();
+      sendJson(res, result.ok ? 200 : 400, result);
+      return true;
+    }
+
     return false;
   }
 

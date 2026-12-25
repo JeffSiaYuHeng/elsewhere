@@ -951,6 +951,12 @@ export default function App() {
   const isSessionLoading = Boolean(selectedId && loadingSessionId === selectedId && !current);
   const isStreaming = Boolean(selectedId && streamingBySession[selectedId]);
   useMobileWakeLock(isStreaming);
+  useEdgeSwipe({
+    enabled: sheet === 'none' && !missionOpen && !browserOpen && !detailsOpen,
+    isOpen: drawerOpen,
+    onOpen: () => setDrawerOpen(true),
+    onClose: () => setDrawerOpen(false),
+  });
   const queueMode: 'queue' | 'interrupt' = settings?.queueMode === 'interrupt' ? 'interrupt' : 'queue';
   const selectedQueue = selectedId ? queuedBySession[selectedId] || [] : [];
   const selectedApprovals = selectedId ? approvalsBySession[selectedId] || [] : [];
