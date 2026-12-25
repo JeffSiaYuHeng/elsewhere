@@ -3058,12 +3058,19 @@ const server = http.createServer(async (req, res) => {
         const store = getEventStore(id);
         const active = activeRuns.get(id);
 
+        try {
+          req.socket?.setKeepAlive?.(true, 10_000);
+          req.socket?.setNoDelay?.(true);
+        } catch {}
+
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
           'X-Accel-Buffering': 'no',
         });
+        res.flushHeaders?.();
+        res.write('retry: 2000\n\n');
 
         res.write(
           `event: connected\ndata: ${JSON.stringify({
@@ -3090,9 +3097,28 @@ const server = http.createServer(async (req, res) => {
         if (!streamClients.has(id)) streamClients.set(id, new Set());
         streamClients.get(id).add(res);
 
+        // Named heartbeat every 15s so mobile Safari/Chrome EventSource can detect
+        // silent half-open (zombie) TCP sockets after lock-screen or 4G/Wi-Fi handoff.
         const hb = setInterval(() => {
-          try { res.write(': ping\n\n'); } catch {}
-        }, 20000);
+          if (res.writableEnded || res.destroyed) {
+            clearInterval(hb);
+            streamClients.get(id)?.delete(res);
+            return;
+          }
+          try {
+            const cur = getEventStore(id);
+            res.write(
+              `event: heartbeat\ndata: ${JSON.stringify({
+                ts: Date.now(),
+                seq: cur.seq,
+                running: activeRuns.has(id),
+              })}\n\n`,
+            );
+          } catch {
+            clearInterval(hb);
+            streamClients.get(id)?.delete(res);
+          }
+        }, 15_000);
 
         req.on('close', () => {
           clearInterval(hb);

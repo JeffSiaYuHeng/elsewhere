@@ -142,6 +142,9 @@ export default function App() {
   const esMapRef = useRef<Map<string, EventSource>>(new Map());
   const lastSeqRef = useRef<Map<string, number>>(new Map());
   const reconnectTimerRef = useRef<Map<string, number>>(new Map());
+  const lastEventAtRef = useRef<Map<string, number>>(new Map());
+  const reconnectAttemptRef = useRef<Map<string, number>>(new Map());
+  const hiddenAtRef = useRef<number | null>(null);
   const finishedRunIdsRef = useRef<Set<string>>(new Set());
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
@@ -247,9 +250,11 @@ export default function App() {
       const qs = since > 0 ? `?since=${since}` : '';
       const es = new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/stream${qs}`);
       esMapRef.current.set(sessionId, es);
+      lastEventAtRef.current.set(sessionId, Date.now());
 
       // Deduplicate & order events strictly by monotonic server seq
       const acceptEvent = (d: { seq?: number; runId?: string | null }): boolean => {
+        lastEventAtRef.current.set(sessionId, Date.now());
         if (typeof d.seq === 'number') {
           const prevSeq = lastSeqRef.current.get(sessionId) || 0;
           if (d.seq <= prevSeq) return false;
@@ -261,7 +266,29 @@ export default function App() {
         return true;
       };
 
+      es.addEventListener('heartbeat', (e) => {
+        lastEventAtRef.current.set(sessionId, Date.now());
+        reconnectAttemptRef.current.set(sessionId, 0);
+        if (selectedIdRef.current === sessionId) {
+          setConnState('connected');
+          setConnBanner(null);
+        }
+        try {
+          const d = JSON.parse((e as MessageEvent).data) as { seq?: number; running?: boolean };
+          const prevSeq = lastSeqRef.current.get(sessionId) || 0;
+          if (typeof d.seq === 'number' && d.seq > prevSeq && selectedIdRef.current === sessionId) {
+            resyncSessionRef.current(sessionId);
+          } else if (typeof d.running === 'boolean' && Boolean(streamingBySessionRef.current[sessionId]) !== d.running) {
+            if (!d.running && !sendAbortRef.current.has(sessionId) && selectedIdRef.current === sessionId) {
+              resyncSessionRef.current(sessionId);
+            }
+          }
+        } catch {}
+      });
+
       es.addEventListener('connected', (e) => {
+        lastEventAtRef.current.set(sessionId, Date.now());
+        reconnectAttemptRef.current.set(sessionId, 0);
         const d = JSON.parse((e as MessageEvent).data);
         // The server lost or evicted the events we asked for (restart or cap):
         // incremental replay is impossible, so rebuild from a session snapshot.
@@ -683,9 +710,20 @@ export default function App() {
         }
       });
 
-      // Browser <-> backend disconnect: keep visible content & reconnect with ?since=<lastSeq>
+      // Browser <-> backend disconnect: exponential backoff + jitter, pause when offline
       es.onerror = () => {
         closeStream(sessionId);
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          if (selectedIdRef.current === sessionId) {
+            setConnState('offline');
+            setConnBanner(tr('当前设备处于离线状态，网络恢复后将自动续接…', 'Device is offline; will resume automatically when back online…'));
+          }
+          return;
+        }
+        const attempt = (reconnectAttemptRef.current.get(sessionId) || 0) + 1;
+        reconnectAttemptRef.current.set(sessionId, attempt);
+        const baseDelay = Math.min(15_000, 1000 * Math.pow(2, Math.min(attempt - 1, 4)));
+        const jitter = Math.round(Math.random() * 400);
         if (selectedIdRef.current === sessionId) {
           setConnState('reconnecting');
           setConnBanner(tr('页面连接已断开，正在重连（后台任务不受影响）…', 'Page connection lost; reconnecting (background tasks keep running)…'));
@@ -694,7 +732,7 @@ export default function App() {
           const timer = window.setTimeout(() => {
             reconnectTimerRef.current.delete(sessionId);
             ensureStream(sessionId, { forceReconnect: true });
-          }, 1500);
+          }, baseDelay + jitter);
           reconnectTimerRef.current.set(sessionId, timer);
         }
       };
@@ -820,15 +858,69 @@ export default function App() {
     };
   }, [refreshSessions, selectSession]);
 
-  // Browser online event: trigger immediate reconnect
+  // Mobile & PWA resilience: online/offline, foreground visibility resume, bfcache pageshow,
+  // and a 10s stale-heartbeat watchdog to recover silent zombie TCP sockets on iOS/Android.
   useEffect(() => {
-    const onOnline = () => {
+    const resumeActive = (forceReload = false) => {
       refreshSessions();
       const sid = selectedIdRef.current;
-      if (sid) ensureStream(sid, { forceReconnect: true });
+      if (!sid) return;
+      reconnectAttemptRef.current.set(sid, 0);
+      if (forceReload) {
+        resyncSessionRef.current(sid);
+      } else {
+        ensureStream(sid, { forceReconnect: true });
+      }
+      for (const [runningSid, isRunning] of Object.entries(streamingBySessionRef.current)) {
+        if (isRunning && runningSid !== sid) {
+          ensureStream(runningSid, { forceReconnect: true });
+        }
+      }
     };
+
+    const onOnline = () => resumeActive(false);
+    const onOffline = () => {
+      setConnState('offline');
+      setConnBanner(tr('当前设备处于离线状态，网络恢复后将自动续接…', 'Device is offline; will resume automatically when back online…'));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const hiddenMs = hiddenAtRef.current ? Date.now() - hiddenAtRef.current : 0;
+      hiddenAtRef.current = null;
+      if (hiddenMs > 2500) {
+        resumeActive(hiddenMs > 30_000);
+      }
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) resumeActive(true);
+    };
+
+    const watchdog = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const now = Date.now();
+      for (const [sid] of esMapRef.current.entries()) {
+        const last = lastEventAtRef.current.get(sid) || 0;
+        if (last > 0 && now - last > 35_000) {
+          ensureStream(sid, { forceReconnect: true });
+        }
+      }
+    }, 10_000);
+
     window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.clearInterval(watchdog);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [ensureStream, refreshSessions]);
 
   const startNewSessionView = useCallback(
@@ -858,6 +950,7 @@ export default function App() {
   );
   const isSessionLoading = Boolean(selectedId && loadingSessionId === selectedId && !current);
   const isStreaming = Boolean(selectedId && streamingBySession[selectedId]);
+  useMobileWakeLock(isStreaming);
   const queueMode: 'queue' | 'interrupt' = settings?.queueMode === 'interrupt' ? 'interrupt' : 'queue';
   const selectedQueue = selectedId ? queuedBySession[selectedId] || [] : [];
   const selectedApprovals = selectedId ? approvalsBySession[selectedId] || [] : [];
