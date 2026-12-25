@@ -127,6 +127,35 @@ export const ELSEWHERE_MCP_TOOLS = [
     },
   },
   {
+    name: 'elsewhere_list_external_sessions',
+    description: 'Discover existing sessions from Antigravity, Claude Code, Codex, and Pi on this host so they can be inspected or imported into Elsewhere.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sources: { type: 'array', items: { type: 'string', enum: ['antigravity', 'claude', 'codex', 'pi'] } },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+        query: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'elsewhere_import_session',
+    description: 'Import an external Antigravity/Claude/Codex/Pi session into Elsewhere (read-only) so you can view its history and resume it from web/mobile or MCP.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', enum: ['antigravity', 'claude', 'codex', 'pi'] },
+        external_id: { type: 'string' },
+        title: { type: 'string' },
+        cwd: { type: 'string' },
+        file_path: { type: 'string' },
+      },
+      required: ['source', 'external_id'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'elsewhere_browser_close',
     description: 'Close a Playwright browser session to free host memory once browsing is complete.',
     inputSchema: {
@@ -170,6 +199,8 @@ export function createMcpHandler(ctx) {
     browserOpen,
     browserAction,
     browserClose,
+    listExternalSessions,
+    importExternalSession,
   } = ctx;
 
   const sessionUrl = (sid) => `${String(publicOrigin || '').replace(/\/$/, '')}/#s=${encodeURIComponent(sid)}`;
@@ -289,6 +320,38 @@ export function createMcpHandler(ctx) {
         return toolPayload({
           ...res,
           takeover_url: takeoverUrl(sid),
+        });
+      }
+
+      case 'elsewhere_list_external_sessions': {
+        if (typeof listExternalSessions !== 'function') {
+          return toolPayload({ error: 'External session discovery not enabled' }, true);
+        }
+        return toolPayload(listExternalSessions({
+          sources: args.sources,
+          limit: args.limit || 25,
+          query: args.query || '',
+        }));
+      }
+
+      case 'elsewhere_import_session': {
+        if (typeof importExternalSession !== 'function') {
+          return toolPayload({ error: 'External session import not enabled' }, true);
+        }
+        const out = importExternalSession({
+          source: args.source,
+          externalId: args.external_id,
+          title: args.title,
+          cwd: args.cwd,
+          filePath: args.file_path,
+        });
+        return toolPayload({
+          ok: true,
+          alreadyImported: Boolean(out.alreadyImported),
+          sessionId: out.session.id,
+          cli: out.session.cli,
+          title: out.session.title,
+          url: sessionUrl(out.session.id),
         });
       }
 

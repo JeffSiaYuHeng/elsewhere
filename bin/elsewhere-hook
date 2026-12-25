@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+/**
+ * Lightweight Herdr-style state reporter for external terminal agents.
+ * Usage:
+ *   elsewhere-hook working "Implementing auth" [--id my-pane] [--agent claude] [--cwd /path]
+ *   elsewhere-hook blocked "Waiting for 2FA"
+ *   elsewhere-hook idle
+ */
+const os = require('node:os');
+const path = require('node:path');
+
+const API_BASE = (process.env.ELSEWHERE_API_BASE || 'http://100.80.13.37:4020').replace(/\/$/, '');
+const TOKEN = process.env.ELSEWHERE_TOKEN || '';
+
+const argv = process.argv.slice(2);
+const state = argv[0] || 'working';
+let detail = '';
+let id = process.env.ELSEWHERE_HOOK_ID || process.env.TMUX_PANE || `${os.hostname()}:${path.basename(process.cwd())}:${process.ppid}`;
+let agent = process.env.ELSEWHERE_HOOK_AGENT || 'terminal';
+let cwd = process.cwd();
+let title = path.basename(cwd);
+
+for (let i = 1; i < argv.length; i++) {
+  const a = argv[i];
+  if (a === '--id' && argv[i + 1]) { id = argv[++i]; continue; }
+  if (a === '--agent' && argv[i + 1]) { agent = argv[++i]; continue; }
+  if (a === '--cwd' && argv[i + 1]) { cwd = argv[++i]; continue; }
+  if (a === '--title' && argv[i + 1]) { title = argv[++i]; continue; }
+  detail = detail ? `${detail} ${a}` : a;
+}
+
+const headers = { 'Content-Type': 'application/json' };
+if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
+
+fetch(`${API_BASE}/api/agent-state`, {
+  method: 'POST',
+  headers,
+  body: JSON.stringify({ id, agent, state, title, cwd, detail }),
+  signal: AbortSignal.timeout(4000),
+}).then(async (res) => {
+  if (!res.ok) process.exitCode = 1;
+}).catch(() => {
+  process.exitCode = 1;
+});

@@ -13,7 +13,7 @@ async function git(cwd, args, timeout = 20000) {
   return stdout.trim();
 }
 
-export async function createWorktree({ repoCwd, id, rootDir }) {
+export async function createWorktree({ repoCwd, id, rootDir, branchName }) {
   let repoRoot;
   try {
     repoRoot = await git(repoCwd, ['rev-parse', '--show-toplevel']);
@@ -23,7 +23,7 @@ export async function createWorktree({ repoCwd, id, rootDir }) {
     });
   }
   const short = String(id).slice(0, 8);
-  const branch = `elsewhere/${short}`;
+  const branch = (branchName && String(branchName).trim()) || `elsewhere/${short}`;
   const dir = path.join(rootDir, short);
   await fs.mkdir(rootDir, { recursive: true });
   await git(repoRoot, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
@@ -36,8 +36,46 @@ export async function worktreeStatus(repoRoot, worktreePath) {
   return { dirty: lines.length > 0, files: lines.length, sample: lines.slice(0, 5) };
 }
 
-export async function removeWorktree(repoRoot, worktreePath, { force = false } = {}) {
+export async function removeWorktree(repoRoot, worktreePath, { force = false, deleteBranch = null } = {}) {
   const args = ['worktree', 'remove', worktreePath];
   if (force) args.push('--force');
   await git(repoRoot, args);
+  if (deleteBranch) {
+    try {
+      await git(repoRoot, ['branch', force ? '-D' : '-d', deleteBranch]);
+    } catch {}
+  }
+}
+
+export async function mergeWorktree({
+  repoRoot,
+  worktreePath,
+  branch,
+  commitMessage = null,
+  deleteAfter = false,
+}) {
+  if (!repoRoot || !worktreePath || !branch) {
+    throw new Error('repoRoot, worktreePath, and branch are required');
+  }
+  const st = await worktreeStatus(repoRoot, worktreePath);
+  let autoCommitted = false;
+  if (st.dirty) {
+    if (!commitMessage) {
+      throw Object.assign(new Error('Worktree has uncommitted changes; provide commitMessage or commit first'), {
+        code: 'WORKTREE_DIRTY',
+      });
+    }
+    await git(worktreePath, ['add', '-A']);
+    await git(worktreePath, ['commit', '-m', commitMessage]);
+    autoCommitted = true;
+  }
+
+  const targetBranch = await git(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const mergeOutput = await git(repoRoot, ['merge', '--no-ff', branch, '-m', `Merge ${branch} into ${targetBranch}`]);
+  let cleaned = false;
+  if (deleteAfter) {
+    await removeWorktree(repoRoot, worktreePath, { force: false, deleteBranch: branch });
+    cleaned = true;
+  }
+  return { ok: true, targetBranch, branch, autoCommitted, cleaned, mergeOutput };
 }

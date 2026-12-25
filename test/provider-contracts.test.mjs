@@ -194,3 +194,32 @@ test('copilot adapter tolerates unknown future events and completes cleanly', as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+import { antigravityAdapter } from '../adapters/antigravity.mjs';
+
+test('antigravity adapter parses stream-json result, conversation_id, and tolerates unknown events', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'elsewhere-agy-'));
+  const prev = process.env.AGY_BIN;
+  try {
+    process.env.AGY_BIN = createMockBin(dir, 'agy', [
+      { event: 'future_agy_event', payload: 1 },
+      { event: 'result', result: { conversation_id: 'agy-999', status: 'OK', response: 'Ready from Antigravity', duration_seconds: 1.2, usage: { total_tokens: 42 } } },
+    ]);
+
+    const { events, emit } = makeCollector();
+    const { proc } = antigravityAdapter.runTurn({
+      session: { id: 's5', cwd: dir, model: 'flash', thinking: 'medium', permissionMode: 'auto' },
+      prompt: 'hi agy',
+      emit,
+    });
+    const code = await waitProc(proc);
+
+    assert.equal(code, 0);
+    assert.ok(events.meta.some((m) => m.providerSessionId === 'agy-999'));
+    assert.equal(events.text.join(''), 'Ready from Antigravity');
+    assert.equal(events.errors.length, 0);
+  } finally {
+    if (prev === undefined) delete process.env.AGY_BIN; else process.env.AGY_BIN = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

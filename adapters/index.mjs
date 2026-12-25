@@ -3,6 +3,7 @@ import { claudeAdapter } from './claude.mjs';
 import { codexAdapter } from './codex.mjs';
 import { copilotAdapter } from './copilot.mjs';
 import { copilotAcpAdapter } from './acp.mjs';
+import { antigravityAdapter } from './antigravity.mjs';
 
 // Register new CLI adapters here — server.mjs and the UI pick them up automatically.
 const ALL_ADAPTERS = [
@@ -11,6 +12,7 @@ const ALL_ADAPTERS = [
   codexAdapter,
   copilotAdapter,
   copilotAcpAdapter,
+  antigravityAdapter,
 ];
 
 const BY_ID = new Map(ALL_ADAPTERS.map((a) => [a.id, a]));

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Folder,
   GitFork,
   Mail,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { SearchHit, SessionSummary } from '../types';
 import { api, relTime, shortPath } from '../api';
+import { ExternalSessionsModal } from './ExternalSessionsModal';
 
 export type SessionAction =
   | 'pin'
@@ -72,6 +74,7 @@ export function Sidebar({
   onRenameSession: (session: SessionSummary, title: string) => void;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
+  const [externalOpen, setExternalOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
@@ -379,6 +382,15 @@ export function Sidebar({
         </button>
         <button
           type="button"
+          onClick={() => setExternalOpen(true)}
+          aria-label="Import external sessions"
+          title="Import Antigravity / Claude / Codex / Pi sessions"
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-[#0e0f12] text-zinc-400 transition hover:bg-white/10 hover:text-white"
+        >
+          <Download className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
           onClick={onRefresh}
           aria-label="Refresh conversations"
           className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-white/10 bg-[#0e0f12] text-zinc-400 transition hover:bg-white/10 hover:text-white"
@@ -634,6 +646,17 @@ export function Sidebar({
           {content}
         </aside>
       </div>
+
+      <ExternalSessionsModal
+        open={externalOpen}
+        homeDir={homeDir}
+        onClose={() => setExternalOpen(false)}
+        onImported={(sid) => {
+          onRefresh();
+          onSelectSession(sid);
+          onCloseDrawer();
+        }}
+      />
 
       {/* Click-away layer for context menus; sits above chat content but below the menu itself */}
       {(menu || projectMenu) && (

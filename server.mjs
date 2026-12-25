@@ -19,6 +19,9 @@ import { runGit, safeRelPath, listGitChanges, fileDiff } from './server/git-revi
 import { createAuthGuard } from './server/auth.mjs';
 import { createMcpHandler } from './server/mcp.mjs';
 import { DEFAULT_TITLE_MODEL, normalizeTitleModel, generateSessionTitle, generateRunSummary } from './server/llm-helper.mjs';
+import { AgentHookRegistry } from './server/services/agent-hooks.mjs';
+import { discoverExternalSessions } from './server/services/discovery.mjs';
+import { createV2RouteHandler } from './server/routes/v2-routes.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_NAME = 'Elsewhere';
@@ -2093,8 +2096,21 @@ function buildCurrentMissionSnapshot() {
       };
     }),
   });
-  return { ...snapshot, disk };
+  return { ...snapshot, disk, externalAgents: agentHooks.list() };
 }
+
+const agentHooks = new AgentHookRegistry();
+
+const v2Routes = createV2RouteHandler({
+  sessions,
+  activeRuns,
+  createSession,
+  scheduleSave,
+  agentHooks,
+  sendJson,
+  readBody,
+  homeDir: HOME,
+});
 
 const mcpHandler = createMcpHandler({
   publicOrigin: PUBLIC_ORIGIN,
@@ -2303,6 +2319,12 @@ const mcpHandler = createMcpHandler({
     await browserManager.closeSession(session.id, bKey);
     return { ok: true, sessionId: session.id };
   },
+  listExternalSessions(opts) {
+    return discoverExternalSessions({ ...opts, homeDir: HOME });
+  },
+  importExternalSession(opts) {
+    return v2Routes.importExternalSession(opts);
+  },
 });
 
 const server = http.createServer(async (req, res) => {
@@ -2385,6 +2407,10 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, out);
       }
       return sendJson(res, 405, { error: 'Method not allowed' });
+    }
+
+    if (await v2Routes.handle(req, res, { method, pathname, url })) {
+      return;
     }
 
     if (method === 'GET' && pathname.startsWith('/api/uploads/')) {
