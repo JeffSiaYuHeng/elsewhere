@@ -133,7 +133,7 @@ export function ProviderKeysPanel() {
   }
 
   const inputCls =
-    'w-full rounded-lg border border-white/12 bg-[#0b0c10] px-2.5 py-1.5 font-mono text-[12px] text-zinc-100 placeholder-zinc-600 outline-none focus:border-sky-400/50';
+    'w-full rounded-lg border border-white/12 bg-[#141414] px-2.5 py-1.5 font-mono text-[12px] text-zinc-100 placeholder-zinc-600 outline-none focus:border-sky-400/50';
 
   return (
     <div className="flex flex-col gap-3">
@@ -158,14 +158,15 @@ export function ProviderKeysPanel() {
         </div>
       )}
 
-      {providers.map((p) => {
+      {providers.map((p, idx) => {
         const d = drafts[p.id] || { baseUrl: '', model: '', apiKey: '' };
         const saving = savingId === p.id;
         const justSaved = savedId === p.id;
         return (
           <div
             key={p.id}
-            className="flex flex-col gap-2.5 rounded-xl border border-white/10 bg-[#14161c] p-3.5"
+            style={{ "--stagger-i": idx } as React.CSSProperties}
+            className="stagger-reveal flex flex-col gap-2.5 rounded-[14px] border border-white/10 bg-[#0c0c0c] p-3.5 transition duration-150 hover:border-white/16"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">

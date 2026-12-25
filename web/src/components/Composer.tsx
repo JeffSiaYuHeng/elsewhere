@@ -412,7 +412,7 @@ export function Composer({
           />
 
           {(recording || transcribing) && (
-        <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#12141b]/95 px-3.5 py-2.5 shadow-lg sheet-enter">
+        <div className="sheet-enter mb-2 flex items-center justify-between gap-3 rounded-[14px] border border-white/12 bg-[#0c0c0c]/95 px-3.5 py-2.5 shadow-[0_12px_32px_-10px_rgba(0,0,0,0.75)]">
           {recording ? (
             <>
               <div className="flex items-center gap-2.5">

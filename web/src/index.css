@@ -12,7 +12,7 @@
     background: #000000;
     color: #eceef2;
     overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans, 'DM Sans', 'Noto Sans SC', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif);
   }
   button:focus-visible,
   input:focus-visible,
@@ -212,7 +212,7 @@ html[data-theme='light'] [class*="hover:border-white/"]:hover { border-color: rg
 }
 
 .skeleton-shimmer {
-  background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.04) 75%);
+  background: linear-gradient(90deg, var(--skeleton) 25%, var(--skeleton-hi) 50%, var(--skeleton) 75%);
   background-size: 200% 100%;
   animation: skeletonShimmer 1.4s ease-in-out infinite;
 }
@@ -250,4 +250,66 @@ html[data-theme='light'] [class*="hover:border-white/"]:hover { border-color: rg
 
 .sheet-enter {
   animation: sheetEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+
+/* ==========================================================================
+   Taste × Google Material Design 3 × Ant Design Tokens
+   ========================================================================== */
+:root {
+  --font-sans: 'DM Sans', 'Noto Sans SC', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-sheet: 16px;
+
+  /* M3 Tonal Surface Hierarchy (Pure Black Dark default) */
+  --surface-0: #000000;
+  --surface-1: #0c0c0c;
+  --surface-2: #141414;
+  --surface-3: #1c1c1f;
+  --skeleton: #161616;
+  --skeleton-hi: #222226;
+}
+
+:root[data-theme="light"] {
+  --surface-0: #f7f5f0;
+  --surface-1: #fbf9f5;
+  --surface-2: #f1eee7;
+  --surface-3: #efece5;
+  --skeleton: #e7e3da;
+  --skeleton-hi: #f2efe8;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* Taste Staggered Reveal (45ms cadence, capped at 315ms, fade-first) */
+@keyframes staggerReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stagger-reveal {
+  animation: staggerReveal 260ms var(--ease-out) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 7) * 45ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stagger-reveal,
+  .sheet-enter,
+  .msg-enter {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+  }
 }

@@ -118,7 +118,7 @@ export function ExternalSessionsModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0f1116] text-zinc-100 shadow-2xl"
+        className="sheet-enter flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-[14px] border border-white/10 bg-[#0c0c0c] text-zinc-100 shadow-[0_18px_42px_-10px_rgba(0,0,0,0.85)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
@@ -181,9 +181,13 @@ export function ExternalSessionsModal({
 
         <div className="flex-1 overflow-y-auto p-2">
           {loading && items.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-zinc-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Scanning host session stores…
+            <div className="space-y-1.5 p-1" aria-label="Loading external sessions">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  className="skeleton-shimmer h-[58px] rounded-[8px] border border-white/[0.06]"
+                />
+              ))}
             </div>
           ) : items.length === 0 ? (
             <div className="py-12 text-center text-[13px] text-zinc-500">
@@ -191,13 +195,14 @@ export function ExternalSessionsModal({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {items.map((item) => {
+              {items.map((item, idx) => {
                 const key = `${item.source}:${item.externalId}`;
                 const busy = importingKey === key;
                 return (
                   <div
                     key={key}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5 transition hover:border-white/20 hover:bg-white/[0.06]"
+                    style={{ "--stagger-i": idx } as React.CSSProperties}
+                    className="stagger-reveal flex items-center justify-between gap-3 rounded-[8px] border border-white/[0.08] bg-[#141414] px-3 py-2.5 transition duration-150 hover:border-white/18 hover:bg-[#1a1a1d]"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
